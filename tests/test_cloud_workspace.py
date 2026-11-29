@@ -19,6 +19,9 @@ def test_flutter_setup_rejects_bad_archive_and_uses_official_index(monkeypatch, 
     monkeypatch.setattr(cloud, 'STATE', tmp_path)
     monkeypatch.setattr(cloud.platform, 'system', lambda: 'Linux')
     monkeypatch.setattr(cloud.platform, 'machine', lambda: 'x86_64')
+    incomplete = tmp_path / 'flutter/bin/flutter'
+    incomplete.parent.mkdir(parents=True)
+    incomplete.write_text('incomplete extraction', encoding='utf-8')
     release = {'version': cloud.FLUTTER_VERSION, 'channel': 'stable', 'hash': cloud.FLUTTER_REVISION,
                'sha256': cloud.FLUTTER_LINUX_SHA256, 'archive': 'stable/linux/test.tar.xz'}
     def metadata(url, timeout):
@@ -29,6 +32,8 @@ def test_flutter_setup_rejects_bad_archive_and_uses_official_index(monkeypatch, 
     with pytest.raises(RuntimeError, match='checksum mismatch'):
         cloud.install_flutter()
     assert not (tmp_path / 'flutter-linux.tar.xz').exists()
+    saved = list(tmp_path.glob('flutter-incomplete-*/bin/flutter'))
+    assert len(saved) == 1 and saved[0].read_text() == 'incomplete extraction'
 
 
 def test_cloud_commands_mask_database_credentials_and_external_side_effects(monkeypatch, tmp_path):

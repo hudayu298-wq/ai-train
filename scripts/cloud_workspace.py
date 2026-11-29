@@ -8,6 +8,7 @@ import platform
 import subprocess
 import sys
 import urllib.request
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / '.tools/codex-cloud'
@@ -64,11 +65,19 @@ def install_flutter():
     if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'AMD64'):
         raise RuntimeError('Automatic Flutter setup targets Linux x86_64 cloud environments')
     sdk = STATE / 'flutter'
-    if (sdk / 'bin/flutter').exists():
-        info = json.loads(subprocess.check_output([str(sdk / 'bin/flutter'), '--version', '--machine'], text=True))
-        if info['frameworkVersion'] == FLUTTER_VERSION and info['frameworkRevision'] == FLUTTER_REVISION:
-            return sdk / 'bin/flutter'
-        raise RuntimeError('Existing cloud Flutter differs from the pinned version; use a fresh cloud setup')
+    if (sdk / 'bin/cache/dart-sdk/bin/dart').exists():
+        try:
+            info = json.loads(subprocess.check_output([str(sdk / 'bin/flutter'), '--version', '--machine'], text=True))
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            info = None
+        if info:
+            if info['frameworkVersion'] == FLUTTER_VERSION and info['frameworkRevision'] == FLUTTER_REVISION:
+                return sdk / 'bin/flutter'
+            raise RuntimeError('Existing cloud Flutter differs from the pinned version; use a fresh cloud setup')
+    if sdk.exists():
+        incomplete = STATE / ('flutter-incomplete-' + uuid4().hex)
+        assert sdk.resolve().is_relative_to(STATE.resolve()) and incomplete.resolve().is_relative_to(STATE.resolve())
+        sdk.rename(incomplete)  # Preserve interrupted extraction for diagnosis.
     base = 'https://storage.googleapis.com/flutter_infra_release/releases'
     with urllib.request.urlopen(base + '/releases_linux.json', timeout=60) as response:
         releases = json.load(response)['releases']
@@ -77,14 +86,20 @@ def install_flutter():
     if not release or release['hash'] != FLUTTER_REVISION or release['sha256'] != FLUTTER_LINUX_SHA256:
         raise RuntimeError('Pinned Flutter release metadata mismatch; do not silently upgrade')
     archive = STATE / 'flutter-linux.tar.xz'
-    urllib.request.urlretrieve(base + '/' + release['archive'], archive)
+    if not archive.is_file() or checksum(archive) != release['sha256']:
+        urllib.request.urlretrieve(base + '/' + release['archive'], archive)
     if checksum(archive) != release['sha256']:
         archive.unlink()
         raise RuntimeError('Flutter official archive checksum mismatch')
     # Python's data filter rejects archive traversal and unsafe link targets.
     import tarfile
+    staging = STATE / ('flutter-extract-' + uuid4().hex)
+    staging.mkdir()
+    assert staging.resolve().is_relative_to(STATE.resolve())
     with tarfile.open(archive) as bundle:
-        bundle.extractall(STATE, filter='data')
+        bundle.extractall(staging, filter='data')
+    (staging / 'flutter').rename(sdk)
+    staging.rmdir()
     archive.unlink()
     flutter = sdk / 'bin/flutter'
     run([flutter, '--disable-analytics'])
