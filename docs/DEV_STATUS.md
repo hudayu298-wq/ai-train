@@ -1,6 +1,6 @@
 # 开发状态与未完成工作
 
-更新时间：2026-11-29。本轮为应用装配、共享测试及营养模块拆分，尚未部署；实际验证结果见本文末。此前本地服务/Web/Redis/V2的记录仅是历史回执，本轮未重启或重新激活。云端最后回执仍为0.4.0加密码/目录定向更新，外部决策实调仍待办。
+更新时间：2026-11-30。应用装配/共享测试/营养模块拆分及Codex Cloud安装脚本已推送GitHub main；开发环境收尾验证见本文末。此前本地服务/Web/Redis/V2的记录仅是历史回执，本轮未重启或重新激活。生产云端最后回执仍为0.4.0加密码/目录定向更新，外部决策实调仍待办。Codex Cloud开发环境与生产服务器分别记录。
 
 历史失败、测试、APK、部署和隐私/PG验收的完整正文已移至[历史证据](history/DEV_STATUS_THROUGH_2026_11_29.md)，未删除或改写通过门槛。日常开发先读[模块地图](MODULE_MAP.md)，不必加载全部历史。
 
@@ -8,8 +8,8 @@
 
 | 位置 | 最后有依据的状态 | 新会话注意 |
 |---|---|---|
-| 当前工作区 | 后端0.5.1，Flutter 0.5.1+8 | main基线已包含先前增量；本轮模块拆分未提交 |
-| Git | main / 438ecf3（2026-11-29基线） | 开始前检查实际分支/修改，不重置 |
+| 当前工作区 | 后端0.5.1，Flutter 0.5.1+8 | 模块拆分及Cloud脚本已提交推送；开始前检查实际修改 |
+| Git | main；模块拆分599e93a、Cloud脚本c05f502及后续修复89b1abb已推送 | 2026-11-30核对本地HEAD与origin/main一致；后续文档提交以Git实际记录为准 |
 | 本地预览 | `http://127.0.0.1:8000/app/`，2026-11-02已构建Web并重启后端，HTTP哈希一致 | 服务是否仍运行需新会话检查；未自动刷新用户标签页 |
 | 本地APK | `.tools/apks/lianban-private-test-0.5.1-arm64.apk`；已签名保存 | 未安装手机；使用私有云端API，不代表云端具备新接口和新目录 |
 | 云端 | 0.4.0基线加密码与目录定向更新；current为`20261024T060329Z-exercise-catalog` | 完整0.5/0.5.1未部署；动作库1579条及302套媒体已单独更新 |
@@ -76,7 +76,7 @@
 
 | ID | 优先级 | 工作 | 完成标准/约束 |
 |---|---|---|---|
-| NEXT-01 | 原基线已保全 | main / 438ecf3已包含此前增量；本轮重构未提交 | 不重置；推送/PR需本次授权 |
+| NEXT-01 | 已提交推送 | main包含既有增量、首轮模块拆分与Cloud脚本 | 已按本次用户授权推送；后续轮次仍需核对工作区和授权范围 |
 | NEXT-02 | 本地隔离验收通过；云端待办 | PostgreSQL验证与后端发布准备 | 2026-11-02独立PG16集群369项通过，迁移/权限/备份恢复通过；模型替身/BM25，不代表真实模型、pgvector或云端容量通过。见POSTGRES_ACCEPTANCE |
 | NEXT-03 | 本地已修复，云端待验证 | V2多依据与重排资源 | 使用dev诊断，保留原test失败；增加独立新留出题。比较召回/引用/拒检/延迟/内存，不能只调分数门槛 |
 | NEXT-04 | 本地补审计与修复通过；生产同步待办 | 隐私衍生内容生命周期 | 删除/更正/撤权、历史/快照、生成/确认/后台竞态和重授权防回灌已有回归；明确保留独立事实和目标。离线副本/旧备份/供应商边界见PRIVACY_LIFECYCLE |
@@ -107,3 +107,16 @@
 - 保留失败记录：首轮定向108通过/1失败（媒体测试残留旧temp变量），改为检查实际DATA目录；首次全量收集发现跨测试文件旧导入，已迁入共享辅助。随后全量369通过/1失败/2项PG跳过（316.84秒），唯一失败是隐私测试仍注入worker.app；改为注入runtime与training_cases，原隐私断言不变，单项复测1通过（3.18秒）。最终全量结果另补下条。
 - 未运行：本轮PG集群/pgvector、真实模型与神经知识发布评测、Flutter/真机、云端容量及端到端发布。未重启本地业务服务、改写真实记录、部署云端、构建/安装APK、激活知识或提交推送Git。
 - **最终隔离SQLite全量370项通过、2项PG并发专项跳过（283.33秒）**：`APP_ENV=test`、空`DATABASE_URL`、`KNOWLEDGE_RETRIEVAL_MODE=bm25`，执行`python -m pytest backend tests -q --tb=short --junitxml=.tools/module-refactor/final-tests.xml`。该最终运行包含旧worker注入修复、营养独立测试入口修正及嵌套打包检查；JUnit回执保存在上述忽略目录，未将此前失败改写为一次通过。Python静态语法、文档链接及带cr-at-eol设置的diff空白检查通过。
+
+## 2026-11-30 GitHub与Codex Cloud开发环境
+
+- 按用户本次授权将既有代码、首轮重构及Cloud脚本推送`hudayu298-wq/ai-train`的main。重构599e93a；环境脚本c05f502；保留系统端口1c0a7f6；官方Flutter清单修正1bb4406；中断SDK恢复89b1abb。核对本地与GitHub HEAD一致、工作区无遗留源码变更；后续文档提交见Git记录。
+- 已保存ai-train环境的安装脚本与启动说明，依赖安装到`.tools/codex-cloud/`；保持仅本人可用、全公网访问关闭，通过包管理器预设及9个明确模型/SDK域名下载。没有复制`.env`、真实库/媒体、签名或生产凭据。
+- 当前实际开发机`agent@73e5021f24e4`、`/workspace/ai-train`：Python3.12.14，锁定后端依赖安装及pip check通过；两个固定ONNX模型哈希与真实CPU embedding/reranker推理通过。这是启动烟雾，不是知识质量/生产资源验收。
+- `python3.12 scripts/cloud_workspace.py test tests/test_cloud_workspace.py backend/tests/nutrition`：**31项通过，4.21秒**；JUnit位于云端`.tools/codex-cloud/tests.xml`。本机Cloud脚本4项通过（0.07秒）。所有测试使用独立SQLite、规则路由、BM25及屏蔽外部凭据的环境。
+- `seed-preview`成功创建独立合成演示库；随机登录文件只保留云端忽略目录、600权限，不打印。3000 loopback上的开发API返回`status=ok`、`mode=multi_user`、`vision_enabled=false`，临时进程已停止；尚未配置/验收手机HTTP Preview入口。
+- Flutter3.47.7官方归档恢复安装成功，锁定pub依赖获取成功；云端首次analyze无问题（8.8秒），Web release构建成功（36.7秒）。完整组件测试首次在布局setUpAll因写死本机字体路径失败，其他82项通过；package URI查询尝试被flutter_tester拒绝，随后改读生成的package_config并规范目录URI。本机原pub缓存缺依赖，重新执行`pub get --enforce-lockfile`后，最终布局11项通过（11秒）。失败日志均保留；最终云端复测另记下条。
+- **云端最终Flutter全套93项通过（59秒），最终analyze无问题（7.7秒），退出码0。** 源码4fba5f2，字体定位修复不改页面或业务断言。日志为`.tools/cloud-flutter-test-verified.log`、`cloud-flutter-analyze-verified.log`、`cloud-flutter-verified.exit`。重启构建后的隔离API，`/app/`返回HTTP200、`/api/health`正常；确认3000监听已清理。旧进程启动于Web构建前，首次`/app/`404，重启后通过，保留失败日志。
+- ai-train安装/启动配置此前已发布；完成上述验证后保存并发布最终环境快照，最终发布状态以环境界面回执为准。本轮不创建额外聊天，尚未通过全新任务重跑安装脚本；已有任务也不会自动获得新快照。源码切换任务前仍须提交推送，环境快照不能代替Git。
+- 保留失败：最初模型下载被未列入域名的HF重定向拒绝，按实际目标补充`us.aws.cdn.hf.co`后校验通过；最初Flutter清单路径404已修正；上次中断遗留不完整SDK导致Dart下载/解压失败，现以原子解压和隔离旧目录恢复。原日志保留在云端`.tools/cloud-setup*`、`cloud-model-retry*`、`cloud-sdk-*`、`cloud-final-setup.log`；恢复日志为`cloud-recovery-setup.log`，未将失败记录改为通过。
+- 未执行生产服务器部署、PG/pgvector/真实模型质量评测、Android SDK许可及正式APK构建/安装、知识激活；SMTP/微信/真实AI密钥仍需本人通过保险库按需配置。正式签名留本机，手机开发不依赖本机用户库。

@@ -23,6 +23,8 @@ Flutter构建的完整可复制命令：
 
 安装脚本创建`.tools/codex-cloud/venv`，使用`backend/requirements.lock.txt`；Flutter固定3.47.7，下载官方Linux发布清单指定的归档并验证SHA。模型沿用`knowledge_models_manifest.json`的两个固定ONNX模型，约321MB；下载后验证哈希并实际运行embedding/reranker烟雾检查，不等于80问/46题质量评测通过。`--no-models`仅用于明确不验证神经功能的轻量安装。
 
+Flutter先解压到独立暂存目录，完成后才切换为可用SDK。中断留下的不完整SDK会改名为`flutter-incomplete-*`保留诊断；再次运行setup会校验并复用完整归档，避免仅凭`bin/flutter`存在就误判安装完成。后台运行Flutter命令时设置`CI=true`并从`/dev/null`读取标准输入，避免CLI占用交互终端。
+
 所有开发产物保存在忽略的`.tools/codex-cloud/`。普通测试固定BM25、规则路由、禁用Redis及外部模型凭据，不连接生产库。`check-models`独立验证真实本地CPU推理。所有命令均不复制本机`.env`；公开`.env.example`中的配置键显式清空，防止dotenv从偶然存在的.env补入生产配置。
 
 预览默认监听`127.0.0.1:3000`，不占用Codex Cloud的8000等系统保留端口。手机访问需在环境设置配置所有者认证的HTTP Preview（如3000），核验该机器实际连接与端口空闲后，用`serve --host 0.0.0.0 --port 3000`启动，并验证health后使用环境返回的真实预览URL；云端localhost不能作为手机可访问链接。此设置不改变生产服务的loopback/Tailscale限制。

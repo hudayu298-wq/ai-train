@@ -4,7 +4,7 @@
 
 ## 1. 应怎样打开新窗口
 
-在Codex中为现有项目`D:\ai-train`打开一个 **Local** 会话，并停止旧窗口的并发代码修改。2026-11-29基线为main / 438ecf3，先前增量已在该提交；本轮重构未提交，新worktree不会自动携带这些修改。
+在Codex中为现有项目`D:\ai-train`打开一个 **Local** 会话，并停止旧窗口的并发代码修改；手机使用已保存的ai-train Codex Cloud环境。2026-11-30模块重构及Cloud脚本已推送main，新会话仍需检查实际HEAD与修改；新worktree不会自动携带未提交文件。
 
 先读根目录`AGENTS.md`和[模块地图](MODULE_MAP.md)，再读任务所属模块的AGENTS、需求和代码。整体进度才读DEV_STATUS，历史验收按需读history；不要求每次通读README、PRD及架构。
 
@@ -117,6 +117,6 @@ $env:ANDROID_HOME='D:\ai-train\.tools\android-sdk'
 
 ## 6. 可直接粘贴到新会话的开场信息
 
-> 在D:\ai-train的当前Local工作区继续练伴开发。先读AGENTS.md并核对git status/branch，再按docs/MODULE_MAP.md定位目标模块及测试；只读取任务必要的需求和专项资料。当前代码0.5.1，基线main / 438ecf3；本轮装配/营养模块重构未提交，不清理已有修改。入口为app.py→bootstrap.py，已迁移营养业务位于modules/nutrition，其余暂在legacy_api及既有模块。上线状态与历史证据按需查DEV_STATUS，不能把本地实现或旧测试当作当前云端回执。凭据不输出，APK默认只保存，不自动安装。
+> 继续练伴开发。Local工作区为D:\ai-train，Codex Cloud从GitHub main接续，先读AGENTS.md并核对git status/branch，再按docs/MODULE_MAP.md定位目标模块及测试；只读取任务必要的需求和专项资料。当前代码0.5.1，装配/营养模块重构与Cloud安装脚本已于2026-11-30推送，不清理已有修改。入口为app.py→bootstrap.py，已迁移营养业务位于modules/nutrition，其余暂在legacy_api及既有模块。Cloud安装/测试用scripts/cloud_workspace.py，环境边界见CODEX_CLOUD。上线状态与历史证据按需查DEV_STATUS，不能把开发环境或旧测试当作生产回执。凭据不输出，APK默认只保存，不自动安装。
 
 上述文字提供上下文，不代表自动授权推送、云端发布或跨会话发消息；后续具体动作仍依据用户指令及已有授权。
