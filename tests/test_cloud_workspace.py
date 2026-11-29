@@ -2,6 +2,8 @@
 from pathlib import Path
 import argparse
 import pytest
+import io
+import json
 
 from scripts import cloud_workspace as cloud
 
@@ -11,6 +13,22 @@ def test_cloud_preview_rejects_reserved_system_ports():
     for port in cloud.RESERVED_PORTS:
         with pytest.raises(argparse.ArgumentTypeError):
             cloud.preview_port(str(port))
+
+
+def test_flutter_setup_rejects_bad_archive_and_uses_official_index(monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud, 'STATE', tmp_path)
+    monkeypatch.setattr(cloud.platform, 'system', lambda: 'Linux')
+    monkeypatch.setattr(cloud.platform, 'machine', lambda: 'x86_64')
+    release = {'version': cloud.FLUTTER_VERSION, 'channel': 'stable', 'hash': cloud.FLUTTER_REVISION,
+               'sha256': cloud.FLUTTER_LINUX_SHA256, 'archive': 'stable/linux/test.tar.xz'}
+    def metadata(url, timeout):
+        assert url == 'https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json'
+        return io.BytesIO(json.dumps({'releases': [release]}).encode())
+    monkeypatch.setattr(cloud.urllib.request, 'urlopen', metadata)
+    monkeypatch.setattr(cloud.urllib.request, 'urlretrieve', lambda url, path: path.write_bytes(b'corrupted archive'))
+    with pytest.raises(RuntimeError, match='checksum mismatch'):
+        cloud.install_flutter()
+    assert not (tmp_path / 'flutter-linux.tar.xz').exists()
 
 
 def test_cloud_commands_mask_database_credentials_and_external_side_effects(monkeypatch, tmp_path):

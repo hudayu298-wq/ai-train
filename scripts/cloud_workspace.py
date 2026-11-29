@@ -12,6 +12,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / '.tools/codex-cloud'
 FLUTTER_VERSION = '3.47.7'
+FLUTTER_REVISION = 'abaf9c523780a608bd46686fd5e53740a07077f8'
+FLUTTER_LINUX_SHA256 = 'af7455f540df951184c7953fbe3cf884766e7541dacf8571f9f582db03dd6230'
 RESERVED_PORTS = {22, 8000, 8001, 8080, 8081, 8082, 8083, 8085, 9222, 31460, 50002}
 
 
@@ -64,14 +66,16 @@ def install_flutter():
     sdk = STATE / 'flutter'
     if (sdk / 'bin/flutter').exists():
         info = json.loads(subprocess.check_output([str(sdk / 'bin/flutter'), '--version', '--machine'], text=True))
-        if info['frameworkVersion'] == FLUTTER_VERSION:
+        if info['frameworkVersion'] == FLUTTER_VERSION and info['frameworkRevision'] == FLUTTER_REVISION:
             return sdk / 'bin/flutter'
         raise RuntimeError('Existing cloud Flutter differs from the pinned version; use a fresh cloud setup')
-    base = 'https://storage.googleapis.com/flutter_infra_release/flutter'
-    with urllib.request.urlopen(base + '/releases/releases_linux.json', timeout=60) as response:
+    base = 'https://storage.googleapis.com/flutter_infra_release/releases'
+    with urllib.request.urlopen(base + '/releases_linux.json', timeout=60) as response:
         releases = json.load(response)['releases']
-    release = next(r for r in releases if r['version'] == FLUTTER_VERSION and r['channel'] == 'stable'
-                   and r.get('dart_sdk_arch', 'x64') == 'x64')
+    release = next((r for r in releases if r['version'] == FLUTTER_VERSION and r['channel'] == 'stable'
+                    and r.get('dart_sdk_arch', 'x64') == 'x64'), None)
+    if not release or release['hash'] != FLUTTER_REVISION or release['sha256'] != FLUTTER_LINUX_SHA256:
+        raise RuntimeError('Pinned Flutter release metadata mismatch; do not silently upgrade')
     archive = STATE / 'flutter-linux.tar.xz'
     urllib.request.urlretrieve(base + '/' + release['archive'], archive)
     if checksum(archive) != release['sha256']:
