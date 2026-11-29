@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from test_app import module, client, PROFILE, isolate_records, ai_result
+from backend.tests.support import module, client, PROFILE, isolate_records, ai_result
 
 
 def intake(**overrides):

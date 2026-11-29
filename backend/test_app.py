@@ -1,45 +1,11 @@
-import importlib
-import os
-import sys
-import tempfile
-from pathlib import Path
 from datetime import date
 import pytest
-
-from fastapi.testclient import TestClient
 from sqlalchemy import delete, insert
 from uuid import uuid4
-from backend.test_support import assert_isolated_database
-
-assert_isolated_database()
-
-temp = tempfile.TemporaryDirectory()
-os.environ['FIT_DATA_DIR'] = temp.name
-sys.path.insert(0, str(Path(__file__).parent))
-module = importlib.import_module('app')
-client = TestClient(module.app)
-PROFILE = {'age': 28, 'height_cm': 175, 'weight_kg': 70, 'sex': 'male',
-           'goal': 'muscle_gain', 'experience': 'beginner', 'days': 3}
-PLAN = {'name': '我的周计划', 'days': [{'name': '周一', 'exercises': [
-    {'exercise_id': 'bench', 'weight_kg': 75, 'sets': 4, 'reps': 5, 'rest_seconds': 150}]}]}
-
-@pytest.fixture(autouse=True)
-def isolate_records(monkeypatch):
-    monkeypatch.setenv('AGENT_ROUTING_MODE','rules')
-    monkeypatch.setattr(module.auth, 'rate_limit', lambda *args, **kwargs: None)
-    d = module.database
-    with d.get_engine(module.DB).begin() as db:
-        db.execute(delete(d.users))
-        db.execute(delete(d.catalog))
-        db.execute(delete(d.rate_buckets))
-        user = module.auth.new_user(db, email='legacy-tests@example.com', password_hash=module.auth.DUMMY_HASH)
-        db.execute(d.users.update().where(d.users.c.id == user['id']).values(role='admin'))
-        token = module.auth.create_session(db, user, 'test')['access_token']
-    client.headers['Authorization'] = 'Bearer ' + token
-    context = d.owner_context.set(user['id'])
-    module.library.initialize(module.connection)
-    yield
-    d.owner_context.reset(context)
+from backend.tests.support import (
+    module, client, PROFILE, PLAN, isolate_records, workout_payload,
+    complete_strength_profile, ai_result, _progress_plan, _plan_workout,
+)
 
 def test_coach_partial_profile_complete_sync_and_retry(monkeypatch):
     replies = []
@@ -414,30 +380,12 @@ def test_restrictions_require_review_but_keep_user_plan():
     assert result.json()['assessment']['items'][0]['risk_warning']
     client.put('/api/profile', json=PROFILE)
 
-def test_nutrients_and_delete():
-    response = client.post('/api/meals', json={'food_id': 'rice', 'grams': 150})
-    meal = response.json()
-    assert meal['nutrients']['kcal'] == 174
-    assert meal['nutrients']['carbs'] == 38.9
-    assert client.delete('/api/meals/' + meal['id']).status_code == 200
-    assert client.delete('/api/meals/' + meal['id']).status_code == 404
-    assert client.post('/api/meals', json={'food_id': 'unknown', 'grams': 150}).status_code == 422
-    assert client.post('/api/meals', json={'food_id': 'rice', 'grams': -1}).status_code == 422
 
 def test_pain_does_not_prescribe_more_load():
     response = client.post('/api/training', json={'exercise_id': 'bench', 'weight_kg': 20,
         'sets': 3, 'reps': 5, 'rpe': 7, 'pain': True})
     assert response.status_code == 200
     assert '停止自动加重' in response.json()['feedback']
-
-
-def workout_payload(key='workout-test-0001', **changes):
-    return {'request_id': key, 'day': module.nutrition_today().isoformat(),
-        'duration_minutes': 40, 'notes': '昨晚睡眠较少，本次感觉有点疲劳',
-        'exercises': [{'exercise_id': 'bench', 'notes': '下次注意控制下降',
-            'detected_reps': 99, 'sets': [
-                {'weight_kg': 40, 'reps': 8, 'rpe': 7, 'pain': False},
-                {'weight_kg': 40, 'reps': 6, 'rpe': 9, 'pain': True}]}], **changes}
 
 
 def test_workout_saved_once_and_profile_memory_uses_confirmed_sets():
@@ -576,7 +524,7 @@ def test_media_is_pending_not_fake_analysis():
     assert result.status_code == 200
     assert result.json()['status'] == 'awaiting_integration'
     assert 'score' not in result.json()
-    assert (Path(temp.name) / 'uploads' / result.json()['stored_name']).exists()
+    assert (module.DATA / 'uploads' / result.json()['stored_name']).exists()
 
 def test_reject_empty_and_wrong_media_type():
     assert client.post('/api/media', data={'kind': 'meal'},
@@ -591,53 +539,6 @@ def test_validation_and_preview():
     assert client.get('/').status_code == 200
     assert client.get('/api/health').json()['vision_enabled'] is False
 
-def test_today_meal_groups_and_target_comparison():
-    client.put('/api/profile', json=PROFILE)
-    target = module.nutrition_target(PROFILE)
-    client.post('/api/meals', json={'food_id': 'rice', 'grams': 150, 'meal_type': 'breakfast'})
-    client.post('/api/meals', json={'food_id': 'egg', 'grams': 100, 'meal_type': 'breakfast'})
-    client.post('/api/meals', json={'food_id': 'chicken', 'grams': 100, 'meal_type': 'lunch'})
-    summary = client.get('/api/nutrition/today').json()
-    assert summary['totals'] == {'kcal': 494.0, 'protein': 47.5, 'fat': 14.7, 'carbs': 40.0}
-    assert summary['groups'][0]['totals']['kcal'] == 329
-    assert summary['groups'][1]['totals']['kcal'] == 165
-    assert summary['target'] == target
-    assert summary['comparison']['protein']['remaining'] == 64.5
-    assert summary['comparison']['kcal']['excess'] == 0
-
-def test_rollover_excludes_old_food_and_rejects_backdating(monkeypatch):
-    monkeypatch.setattr(module, 'nutrition_today', lambda: date(2026, 10, 10))
-    previous = client.post('/api/meals', json={'food_id': 'rice', 'grams': 150}).json()
-    assert len(client.get('/api/meals').json()) == 1
-    monkeypatch.setattr(module, 'nutrition_today', lambda: date(2026, 10, 11))
-    assert client.get('/api/meals').json() == []
-    summary = client.get('/api/nutrition/today').json()
-    assert summary['totals']['kcal'] == 0
-    assert summary['day'] == '2026-10-11'
-    assert client.delete('/api/meals/' + previous['id']).status_code == 422
-    assert client.post('/api/meals', json={'food_id': 'rice', 'grams': 150, 'day': '2026-10-10'}).status_code == 422
-    assert client.post('/api/meals', json={'food_id': 'rice', 'grams': 150, 'day': '2026-10-12'}).status_code == 422
-    assert len(module.records('meal')) == 1  # History retained; not included in today's totals.
-
-def test_excess_and_delete_recalculates_totals():
-    client.put('/api/profile', json=PROFILE)
-    meal = client.post('/api/meals', json={'food_id': 'rice', 'grams': 3000, 'meal_type': 'dinner'}).json()
-    comparison = client.get('/api/nutrition/today').json()['comparison']['kcal']
-    assert comparison['excess'] > 0
-    assert comparison['remaining'] == 0
-    assert comparison['percent'] > 100
-    client.delete('/api/meals/' + meal['id'])
-    assert client.get('/api/nutrition/today').json()['totals']['kcal'] == 0
-
-def test_nutrition_targets_update_without_a_training_plan():
-    assert client.get('/api/nutrition/today').json()['target_status'] == 'missing'
-    client.put('/api/profile', json=PROFILE)
-    assert client.get('/api/nutrition/today').json()['target']['protein'] == 112
-    client.put('/api/profile', json={**PROFILE, 'weight_kg': 75})
-    summary = client.get('/api/nutrition/today').json()
-    assert summary['target_status'] == 'ready'
-    assert summary['target']['protein'] == 120
-    assert client.get('/api/plans').json() == []
 
 def test_rm_reference_and_draft_assessment_do_not_change_plan():
     rm = client.post('/api/rm', json={'exercise_id':'bench','weight_kg':87,'reps':5,
@@ -684,30 +585,6 @@ def test_rm_is_matched_by_variant_and_measurement_date(monkeypatch):
 def test_old_generated_templates_are_not_active_user_plans():
     module.save('plan',{'status':'starter_template','days':[]})
     assert client.get('/api/plans').json() == []
-
-def test_legacy_meals_are_not_silently_assigned_to_breakfast():
-    module.save('meal', {'day': module.nutrition_today().isoformat(), 'name': '旧记录',
-        'nutrients': {'kcal': 100, 'protein': 10, 'fat': 2, 'carbs': 10}})
-    summary = client.get('/api/nutrition/today').json()
-    assert summary['groups'][-1]['meal_type'] == 'unassigned'
-    assert summary['totals']['kcal'] == 100
-
-def complete_strength_profile():
-    body = {'items': [{'region': r, 'exercise_id': eid, 'weight_kg': weight, 'reps': 8, 'rir': 2,
-        'measured_on': module.nutrition_today().isoformat(), 'equipment_id': '', 'pain': False, 'confirmed': True}
-        for r, eid, weight in [('chest', 'bench', 60), ('back', 'barbell_row', 40), ('legs', 'squat', 80)]],
-        'base_revision': client.get('/api/strength-profile').json()['revision']}
-    response = client.put('/api/strength-profile', json=body)
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def ai_result():
-    return {'name': 'AI周计划', 'split_type': 'full_body', 'days': [{'name': f'训练日{i + 1}',
-        'focus': 'full_body', 'session_goal': '按实际余力核对起始负重', 'training_method': 'straight_sets', 'primary_exercise_id': 'bench',
-        'exercises': [{**PLAN['days'][0]['exercises'][0], 'weight_kg': 50}]} for i in range(3)],
-        'rationale': '根据增肌目标安排', 'warmup': '逐步热身',
-        'recovery': '训练日之间恢复', 'progression': '根据完成情况复核'}
 
 
 def test_saved_profile_skips_automatic_onboarding_without_strength_or_plan(monkeypatch):
@@ -759,20 +636,6 @@ def test_onboarding_schedule_injury_context_and_confirmation(monkeypatch):
     assert client.post('/api/onboarding/complete').status_code == 200
     assert client.get('/api/onboarding').json()['required'] is False
     assert client.patch('/api/coach/profile', json={'training_weekdays': [1, 1]}).status_code == 422
-
-
-def _progress_plan():
-    client.put('/api/profile', json=PROFILE)
-    client.post('/api/rm', json={'exercise_id': 'bench', 'weight_kg': 100, 'reps': 1,
-        'measured_on': module.nutrition_today().isoformat(), 'confirmed_maximum': True})
-    return client.post('/api/plans', json=PLAN).json()
-
-
-def _plan_workout(plan, key, *, pain=False, rpe=7, complete=True, readiness='normal', day=None):
-    return client.post('/api/workouts', json={'request_id': key, 'day': (day or module.nutrition_today()).isoformat(),
-        'plan_id': plan['id'], 'plan_day': plan['days'][0]['name'], 'completed_plan_day': complete,
-        'readiness': readiness, 'exercises': [{'exercise_id': 'bench',
-        'sets': [{'weight_kg': 75, 'reps': 5, 'rpe': rpe, 'pain': pain} for _ in range(4)]}]}).json()
 
 
 def test_progression_versions_idempotence_and_undo(monkeypatch):

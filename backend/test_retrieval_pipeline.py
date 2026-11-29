@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 
-from test_app import module, isolate_records
+from backend.tests.support import module, isolate_records
 from services import knowledge_store as kb, knowledge_retrieval as retrieval, research_store as store
 
 

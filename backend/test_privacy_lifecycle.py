@@ -7,9 +7,9 @@ from datetime import datetime,timezone
 
 import pytest
 from fastapi import HTTPException
-from test_app import module,client,PROFILE,isolate_records,workout_payload
-from test_agent_health import final_message
-from test_agent_health import tool_message
+from backend.tests.support import module,client,PROFILE,isolate_records,workout_payload
+from backend.tests.agent_support import final_message
+from backend.tests.agent_support import tool_message
 from services import privacy
 from sqlalchemy import select,func
 
@@ -171,7 +171,7 @@ def test_legacy_chat_checks_source_revision_before_sending_model_context(monkeyp
 
 
 def test_progression_cannot_publish_after_source_delete_during_model_call(monkeypatch):
-    from test_app import _progress_plan,_plan_workout
+    from backend.tests.support import _progress_plan,_plan_workout
     key=measurement();plan=_progress_plan()
     _plan_workout(plan,'privacy-progression-prior',day=module.nutrition_today()-module.timedelta(days=7))
     workout=_plan_workout(plan,'privacy-progression-current')
@@ -277,7 +277,10 @@ def test_background_result_cannot_requeue_or_publish_after_deletion(monkeypatch)
         assert client.delete('/api/health-data/measurements/'+key).status_code==200
         return {'ai_review':{'summary':MARKER}}
     async def forbidden(*args):raise AssertionError('cancelled followup must not progress')
-    monkeypatch.setattr(worker,'app',module);monkeypatch.setattr(worker,'d',module.database)
+    from types import SimpleNamespace
+    monkeypatch.setattr(worker,'training_cases',module)
+    monkeypatch.setattr(worker,'runtime',SimpleNamespace(connection=module.connection,DB=module.DB))
+    monkeypatch.setattr(worker,'d',module.database)
     monkeypatch.setattr(worker,'auth',module.auth);monkeypatch.setattr(worker,'privacy',privacy)
     monkeypatch.setattr(module,'review_workout',review);monkeypatch.setattr(module,'progress_workout',forbidden)
     asyncio.run(worker.followup())

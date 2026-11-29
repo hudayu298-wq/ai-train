@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import update
-from test_app import module,client,isolate_records,PROFILE
+from backend.tests.support import module,client,isolate_records,PROFILE
 from services import cache,knowledge_store as kb,knowledge_retrieval as retrieval,prompt_registry
 
 

@@ -35,8 +35,10 @@ def text(relative):
 
 
 def runtime_fingerprint():
-    paths = [p for p in ROOT.glob('*.py') if not p.name.startswith('test_')]
-    paths += list((ROOT / 'services').glob('*.py')) + list((ROOT / 'prompts').glob('*'))
+    # Moving business code into nested modules must not remove it from gates.
+    paths = [p for p in ROOT.rglob('*.py') if not p.name.startswith('test_')
+             and not any(part in {'tests', '__pycache__'} for part in p.relative_to(ROOT).parts)]
+    paths += list((ROOT / 'prompts').rglob('*'))
     paths += [p for p in (ROOT / 'data').rglob('*') if p.is_file() and any(part.startswith('knowledge') for part in p.relative_to(ROOT/'data').parts)]
     paths += list((ROOT / 'policies').glob('*.json'))
     digest = hashlib.sha256()

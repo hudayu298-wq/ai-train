@@ -4,9 +4,9 @@ import json
 from datetime import datetime, timezone
 from fastapi import HTTPException
 
-from test_app import module, client, PROFILE, isolate_records, ai_result, complete_strength_profile
-from test_nutrition_guidance import api, seed_window, make
-from test_mobility import body as mobility_body
+from backend.tests.support import module, client, PROFILE, isolate_records, ai_result, complete_strength_profile
+from backend.tests.nutrition.support import api, seed_window, make
+from backend.tests.mobility_support import body as mobility_body
 
 
 def fail_checkpoint(monkeypatch, request_id):

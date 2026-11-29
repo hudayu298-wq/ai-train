@@ -7,7 +7,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from test_app import module, client, PROFILE, PLAN, isolate_records, _plan_workout, _progress_plan, ai_result, complete_strength_profile
+from backend.tests.support import module, client, PROFILE, PLAN, isolate_records, _plan_workout, _progress_plan, ai_result, complete_strength_profile
 
 
 @pytest.fixture(autouse=True)

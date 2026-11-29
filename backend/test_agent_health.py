@@ -8,8 +8,10 @@ import pytest
 from sqlalchemy import delete, insert
 from fastapi import HTTPException
 
-from test_app import module, client, PROFILE, isolate_records
+from backend.tests.support import module, client, PROFILE, isolate_records
 
+
+from backend.tests.agent_support import tool_message, final_message
 
 def asynchronous(fn):
     @wraps(fn)
@@ -89,17 +91,6 @@ def test_nutrition_completeness_and_portion_confirmation():
     assert client.get('/api/nutrition/today').json()['diary']['status'] == 'complete'
     client.post('/api/meals', json={**body, 'request_id': 'meal-test-0002'})
     assert client.get('/api/nutrition/today').json()['diary']['status'] == 'partial'
-
-
-def tool_message(name, args, key='call-1'):
-    return {'model': 'test-tools', 'message': {'role': 'assistant', 'content': None, 'tool_calls': [
-        {'id': key, 'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]},
-        'usage': {'total_tokens': 20}, 'latency_ms': 1}
-
-
-def final_message(reply='请核对草稿后确认。', citations=None, updates=None):
-    return {'model': 'test-tools', 'message': {'role': 'assistant', 'content': json.dumps({
-        'reply': reply, 'profile_updates': updates or [], 'citations': citations or []})}, 'usage': {'total_tokens': 20}}
 
 
 def test_agent_meal_proposal_confirmation_and_retry(monkeypatch):
@@ -321,7 +312,7 @@ def test_opt_in_feedback_triggers_bounded_automatic_improvement():
 
 @asynchronous
 async def test_agent_temporary_plan_does_not_change_permanent_profile(monkeypatch):
-    from test_app import complete_strength_profile
+    from backend.tests.support import complete_strength_profile
     complete_strength_profile()
     client.put('/api/profile', json=PROFILE)
     client.patch('/api/coach/profile', json={'training_weekdays': [1, 3, 5], 'session_minutes': 60})

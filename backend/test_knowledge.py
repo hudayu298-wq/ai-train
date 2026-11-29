@@ -7,25 +7,12 @@ import pytest
 from sqlalchemy import delete
 from pydantic import ValidationError
 
-from test_app import module, client, isolate_records
+from backend.tests.support import module, client, isolate_records
 from services import knowledge_store as kb, knowledge_evaluation as evaluation, research_store as store, prompt_registry, retrieval_benchmark, knowledge_retrieval
 from knowledge_models import Bundle
 
 
-@pytest.fixture(autouse=True)
-def clear_knowledge(isolate_records):
-    with module.connection() as db:
-        db.conn.execute(delete(module.database.research_records))
-    yield
-    with module.connection() as db:
-        db.conn.execute(delete(module.database.research_records))
-
-
-def new_bundle():
-    bundle=copy.deepcopy(kb.bundled())
-    bundle['version']='foundation-test-v2'
-    return bundle
-
+from backend.tests.knowledge_support import clear_knowledge, new_bundle, report_for, retrieval_report_for
 
 def test_evaluation_prompt_preserves_facts_scope_and_actual_citations_without_graph_duplicates():
     with module.connection() as db:
@@ -138,22 +125,6 @@ def test_withdrawal_filters_graph_and_pinned_retrieval():
         assert not any(i['id']=='rectus_femoris' for i in result['items'])
         assert not any(r['target']=='rectus_femoris' or r['source']=='rectus_femoris' for r in result['relations'])
         assert kb.revision(db)!=before
-
-
-def report_for(bundle):
-    bundle=Bundle.model_validate(bundle).model_dump()
-    return {'version':bundle['version'],'fingerprint':kb.fingerprint(bundle),'suite_hash':evaluation.suite_hash(),
-        'runtime_fingerprint':prompt_registry.runtime_fingerprint(),'configured_model':module.ai_planner.settings()['AI_MODEL'],
-        'withdrawals':[],'passed':True,'retrieval_evaluation':retrieval_report_for(bundle)}
-
-
-def retrieval_report_for(bundle):
-    """Synthetic trusted-worker report for publication binding unit tests only."""
-    return {'version':bundle['version'],'fingerprint':kb.fingerprint(bundle),
-        'suite_hash':retrieval_benchmark.suite_hash(),'dataset_hash':retrieval_benchmark.suite_hash(),
-        'pipeline_fingerprint':knowledge_retrieval.fingerprint(),'model_versions':copy.deepcopy(knowledge_retrieval.neural.MANIFEST),
-        'gate_policy':copy.deepcopy(retrieval_benchmark.GATE_POLICY),'primary_split':'test','withdrawals':[],
-        'gates':dict.fromkeys(retrieval_benchmark.GATE_NAMES,True),'passed':True}
 
 
 def test_publication_requires_review_matching_eval_and_supports_rollback():

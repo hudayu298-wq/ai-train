@@ -4,7 +4,7 @@ import asyncio
 import logging
 import pytest
 from fastapi import HTTPException
-from test_app import module, client, PROFILE, isolate_records, ai_result, complete_strength_profile
+from backend.tests.support import module, client, PROFILE, isolate_records, ai_result, complete_strength_profile
 
 def setup_profile():
     complete_strength_profile()

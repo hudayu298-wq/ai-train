@@ -6,6 +6,10 @@
 
 ## 1. 总体架构
 
+2026-11-29首轮模块拆分：`app.py`仅保留ASGI入口与旧脚本兼容访问；`bootstrap.create_app()`负责HTTP装配，`runtime.initialize()`负责显式进程初始化。饮食/营养实现位于`modules/nutrition/{api,schemas,service,rules,guidance}.py`，HTTP与Agent共用NutritionService。其余原入口业务暂保留于`legacy_api.py`，后续按计划、训练、对话逐批迁移；不代表全部业务已完成模块化。当前仍是一进程一数据库配置，不支持在同进程切换不同数据库来创建多个应用。
+
+营养旧路径仅为兼容导入，业务只在新模块维护。worker显式初始化runtime后调用剩余用例，不再导入ASGI应用；暂仍依赖legacy_api中的训练编排。共享测试fixture/工厂移至`backend/tests/`，营养测试在`backend/tests/nutrition/`，不再从测试文件互相导入。开发定位见[MODULE_MAP](MODULE_MAP.md)。源码指纹递归覆盖业务Python与提示词，排除tests，旧指纹不能作为此次迁移后的发布证明。
+
 ```mermaid
 flowchart TD
     F[Flutter Android / Web] --> API[FastAPI 模块化单体]
@@ -34,14 +38,14 @@ flowchart TD
 | 层 | 入口与职责 |
 |---|---|
 | 客户端壳与导航 | `mobile/lib/app.dart`、`coach_chat.dart`、`auth/`；`fitness_onboarding.dart`负责引导 |
-| 业务API组合 | `backend/app.py`；包含画像、计划、RM、饮食等核心端点，挂载独立router |
+| 业务API组合 | `backend/bootstrap.py`装配路由；`legacy_api.py`暂保留画像、计划、RM和媒体；饮食路由在`modules/nutrition/api.py` |
 | 计划组织与协议 | `backend/training_program.py`；分化偏好、每日部位/目标/方法/主项，校验周分组覆盖、动作范围与方法组次；`periodization.activation_guard`保留方法约束用于周期切换和进阶 |
 | 登录与持久化 | `backend/auth.py`、`database.py`、`migrations/` |
 | Agent | `backend/agent.py`、`services/agent_harness.py`、`services/context.py` |
 | 问题分流 | `services/agent_routing.py`、`decision_gateway.py`；领域上下文/工具、原生决策适配、多领域及有界扩展；当前无专用密钥，本机使用本地层 |
 | 模型边界 | `backend/ai_planner.py`、`services/model_gateway.py` |
 | 训练 | `workouts.py`、`progression.py`、`periodization.py`、`progression_settings.py`、`training_trends.py`、`policies/training-v1.json`；客户端`workout_log.dart`、`set_runner.dart` |
-| 营养 | `services/nutrition.py`、`nutrition_guidance.py`、`external_foods.py`；食物与确认份量确定性换算，外部食品只保存本人库 |
+| 营养 | `modules/nutrition/`负责饮食、确定性目标与确认校准；旧nutrition路径为兼容层；`external_foods.py`仍负责本人外部食品库 |
 | 健康/活动度 | `health_data.py`、`mobility.py`；有来源记录、协议、授权摘要 |
 | 公共目录与动作资料 | `library.py`、`exercise_selection.py`、`exercise_content.py`、`exercise_taxonomy.py`、`external_exercises.py`、`catalog_content.py`；客户端`training_tools_page.dart`提供趋势、设置、译文及食品入口 |
 | 动作视觉参考 | `movement_analysis.py`；真实截图与可观测cue校验，非连续实时模型 |
@@ -118,7 +122,7 @@ HTTP层对AI相关请求有每用户6次/分钟、100次/天及并发租约。�
 
 `backend/prompts/versions.json`登记版本；`prompt_registry.runtime_fingerprint()`绑定主要后端源码、提示词、知识数据与产品策略。修改后旧评测可能失效。`foundation`提示词资产标签写v2，**不表示v2知识包已经激活**；当前活动版本由`knowledge_store.active`及数据库指针决定，bootstrap仍为冻结v1。
 
-**待完善（AUDIT-01，P1，已知缺陷）**：清单登记`progression-3`，但`progression.py`事件仍硬编码`progression-2`。需统一实际调用、注册与持久化版本，补事件回归；保留历史原值并标明解释，不改标签冒充重新评测。真实模型对生成、复盘及受限进阶的端到端效果仍需独立验收（REL-03）。
+**AUDIT-01本地已修复，云端待同步**：`progression.py`事件读取提示词注册表，当前注册为`progression-4-training-program`；历史记录不改写。2026-11-29核对代码确认，历史回归证据见DEV_STATUS；本次未重跑测试。真实模型对生成、复盘及受限进阶的端到端效果仍需独立验收（REL-03）。
 
 ## 3. 业务与数据流
 
@@ -187,7 +191,7 @@ HTTP层对AI相关请求有每用户6次/分钟、100次/天及并发租约。�
 
 `coach.fingerprint`、Agent preflight、`context_access`历史过滤及草稿修订共同处理并发/撤权。原始记录删除后的全部衍生回复/摘要生命周期尚需额外跨路径审计，不能把撤权专项测试说成所有删除语义均已覆盖。
 
-**待完善**：PRIV-01（P0）逐一核验删除测量/训练记录、运行中/恢复任务、历史回复/摘要、已生成计划及重新授权的行为；分别定义失效、访问过滤与历史事实保留语义，防止删除内容经旧摘要回灌。HEALTH-01（P2）需通过官方授权接口独立接入设备，验证去重、更正、断连和撤权；ROM-01的无人监督自测及长期变化仍待验证，摄像头测角未开放，不直接套用论文常模。
+**当前边界**：PRIV-01本地删除/更正/撤权、任务竞态、旧回复/摘要/计划快照及重新授权防回灌已补审计与回归；生产同步、离线副本、旧备份及供应商保留边界仍待验收，见PRIVACY_LIFECYCLE与DEV_STATUS。HEALTH-01（P2）需通过官方授权接口独立接入设备，验证去重、更正、断连和撤权；ROM-01的无人监督自测及长期变化仍待验证，摄像头测角未开放，不直接套用论文常模。
 
 ## 4. 公开知识与研究闭环
 

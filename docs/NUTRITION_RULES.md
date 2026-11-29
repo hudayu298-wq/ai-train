@@ -1,6 +1,6 @@
 # 营养定量规则与反馈闭环
 
-规则版本：`nutrition-2026.10.22-v1`。核对日期：2026-10-22。实现：`backend/services/nutrition.py`、`backend/nutrition_guidance.py`；知识卡由同一注册表生成，入口为 `backend/services/knowledge_nutrition.py::install_nutrition`。
+规则版本：`nutrition-2026.10.22-v1`（本轮未改规则）。结构核对：2026-11-29。实现：`backend/modules/nutrition/rules.py`、`guidance.py`，饮食用例与路由在同模块`service.py`、`api.py`；旧nutrition路径仅保留兼容导入。知识卡仍由同一注册表生成，入口为 `backend/services/knowledge_nutrition.py::install_nutrition`。模块开发入口见 `backend/modules/nutrition/AGENTS.md`。
 
 本功能提供健康运动成人的饮食计划起点与小步趋势建议。公式、共识和产品策略的来源分别标注；本产品未做独立临床验证。怀孕、哺乳、进食障碍、肾病等需要治疗性饮食的情况应先由专业人员评估。选择“需要专业人员评估”后停止自动目标。公式研究的人群范围与产品允许输入的范围不完全相同；超出研究年龄范围会显示提示，自动校准采用更窄的适用范围。
 
@@ -64,4 +64,4 @@ Flutter入口为`NutritionGuidancePage(request: request)`，展示有效目标�
 
 ## 验证
 
-`backend/test_nutrition_guidance.py`覆盖真实owner存储与API下的授权、缺失数据、完整数据资格、默认公式和个体设置实际影响当天目标、建议前不改目标、确认幂等、冷却、过期、画像/设置/饮食/体重/授权变化、设备热量排除、当天窗口排除、来源分组、产品边界与知识卡结构一致性。`mobile/test/nutrition_guidance_test.dart`覆盖目标依据、设置保存、建议确认与过期禁用。旧的营养记账/份量/当天比较行为还由原API测试覆盖。
+`backend/tests/nutrition/test_guidance.py`覆盖真实owner存储与API下的授权、缺失数据、完整数据资格、默认公式和个体设置实际影响当天目标、建议前不改目标、确认幂等、冷却、过期、画像/设置/饮食/体重/授权变化、设备热量排除、当天窗口排除、来源分组、产品边界与知识卡结构一致性。`test_meals.py`覆盖记账、当天比较、日期切换与删除。跨模块隐私/Agent确认行为仍有独立回归。`mobile/test/nutrition_guidance_test.dart`覆盖目标依据、设置保存、建议确认与过期禁用。

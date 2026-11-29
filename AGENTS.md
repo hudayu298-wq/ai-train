@@ -1,23 +1,23 @@
 # 练伴开发接手指南
 
-本项目为 Flutter + FastAPI 的 AI 私教 App。新会话先读本文件，再按下面顺序了解当前状态；不要把旧聊天历史当作唯一需求来源。
+本项目为 Flutter + FastAPI 的 AI 私教 App。先读本文件，再按任务定位模块；不要把旧聊天历史当作唯一需求来源。
 
 ## 接手顺序
 
-1. `README.md`：启动与导航。
-2. `docs/PRD.md`：当前产品需求、业务边界、验收条件。
-3. `docs/ARCHITECTURE_AND_AI.md`：当前架构、AI工具和提示词、数据边界。
-4. `docs/DEV_STATUS.md`：最近已完成、未完成、验收证据、环境差异和下一步。
-5. `docs/DEVELOPMENT_HANDOFF.md`：新窗口操作步骤及验证命令。
-6. 根据任务读取 `docs/INDEX.md` 列出的专项文档和实际代码。
+1. 运行 `git status --short` 和 `git branch --show-current`，保留已有修改。
+2. 读 `docs/MODULE_MAP.md`，定位所属模块、必要依赖、测试和专项文档。
+3. 读目标模块的 `AGENTS.md`、相关需求与实际代码；跨模块任务再扩展范围。
+4. 启动/环境问题读 `README.md` 和 `docs/DEVELOPMENT_HANDOFF.md`；发布/进度问题读 `docs/DEV_STATUS.md`；整体架构问题读 `docs/ARCHITECTURE_AND_AI.md`。
+
+普通模块修改不要求通读整份PRD、架构或历史验收。历史记录按需读 `docs/history/`，不得把历史通过当作当前通过。
 
 文档出现冲突时，用户最新要求优先；描述“当前实现”时必须核对代码和验收记录。旧版文档中的未来规划不代表今天尚未实现，历史测试通过也不代表新代码已通过。发现漂移时一起修正文档。
 
 ## 当前工作区
 
 - 项目根目录：`D:\ai-train`，Windows PowerShell。
-- 最近记录的分支为 `feature/agent-harness-business-data`，存在大量修改和未跟踪文件。开始前运行 `git status --short` 和 `git branch --show-current`。
-- 新会话应在同一目录的 Local 模式继续。仅拉取 main 或从 main 创建 worktree 不会带上这些增量。
+- 2026-11-29核查基线为 `main` / `438ecf3`；当前分支和变更以每次实际检查为准。
+- 在同一目录的 Local 模式继续；新worktree不会自动带上当前未提交修改。
 - 不要重置、清理或覆盖已有变更。Git提交、推送和PR按用户本次授权执行，不从历史交付推断新的远程发布授权。
 - 当前代码/本地APK为0.5.1+8；最后有回执的云端是0.4.0。上线状态以新查验的服务和发布回执为准。
 
@@ -43,6 +43,10 @@
 - `scripts/package_backend.py`不打包Flutter Web产物；Web预览、后端部署、APK交付和知识激活是不同步骤。
 
 ## 本地验证
+
+模块边界：`backend/app.py`只保留ASGI入口，`bootstrap.py`装配HTTP，`runtime.py`显式初始化运行环境；业务不得反向导入这些HTTP入口。已迁移业务放入 `backend/modules/`；未迁移代码暂在 `legacy_api.py`，不要往其中添加新领域。
+
+测试公共fixture/工厂在 `backend/tests/support.py`，禁止从其他测试用例文件导入；独立隔离防护仍在 `backend/test_support.py`。新模块测试按 `backend/tests/<模块>/` 组织。新增嵌套源码必须纳入评测指纹，保持生产显式迁移、owner、锁、修订及待确认语义。
 
 优先运行与改动有关的测试；完整命令和外部依赖见交接文档。普通业务测试可在当前进程设置 `KNOWLEDGE_RETRIEVAL_MODE=bm25`，减少神经推理时间，但不能把该结果当作神经检索验收。
 

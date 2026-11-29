@@ -9,8 +9,8 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from test_app import module,client,isolate_records,PROFILE
-from test_agent_health import tool_message,final_message
+from backend.tests.support import module,client,isolate_records,PROFILE
+from backend.tests.agent_support import tool_message,final_message
 from services import agent_routing as routing,decision_gateway,model_gateway
 from services import agent_harness as harness
 

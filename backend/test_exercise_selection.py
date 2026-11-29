@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from test_app import module, client, isolate_records, PLAN
+from backend.tests.support import module, client, isolate_records, PLAN
 from exercise_selection import selected_ids, visible
 
 

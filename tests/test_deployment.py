@@ -61,6 +61,7 @@ def test_deployment_archive_contains_seed_data_but_excludes_runtime_and_credenti
         '.env.example': 'AI_API_KEY=\n',
         '.env': 'do-not-package',
         'backend/app.py': 'app = None\n',
+        'backend/modules/nutrition/service.py': '# nested business use case\n',
         'backend/data/foods.json': '[]',
         'backend/data/exercises.json': '[]',
         'backend/.env.production': 'do-not-package',
@@ -88,7 +89,7 @@ def test_deployment_archive_contains_seed_data_but_excludes_runtime_and_credenti
     result = package_backend.build_package(tmp_path / 'package')
     with tarfile.open(result['archive']) as archive:
         names = set(archive.getnames())
-        assert names == {'.env.example', 'backend/app.py', 'backend/data/foods.json',
+        assert names == {'.env.example', 'backend/app.py', 'backend/modules/nutrition/service.py', 'backend/data/foods.json',
                          'backend/data/exercises.json', 'preview/index.html',
                          'deploy/linux/install.sh', 'scripts/backup_data.py', 'scripts/send_mail.py', 'scripts/manage_account.py', 'scripts/agent_worker.py', 'scripts/download_retrieval_models.py', 'alembic.ini', 'RELEASE.json'}
         manifest = json.load(archive.extractfile('RELEASE.json'))

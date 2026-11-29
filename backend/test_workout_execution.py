@@ -1,6 +1,6 @@
 """Per-set server snapshots and exact-identity descriptive statistics."""
 import json
-from test_app import module, client, isolate_records, PLAN, workout_payload
+from backend.tests.support import module, client, isolate_records, PLAN, workout_payload
 
 
 def test_targets_survive_plan_edits_and_retry():

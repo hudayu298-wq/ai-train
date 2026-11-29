@@ -1,0 +1,33 @@
+# 按任务定位代码
+
+更新：2026-11-29。本轮完成装配/测试基础拆分和营养模块试点，其余模块逐步迁移；本表同时列出当前路径，不把目标目录当已完成。
+
+| 任务 | 当前代码入口 | 必要阅读与测试 |
+|---|---|---|
+| 饮食、营养目标、校准 | `backend/modules/nutrition/` | 模块AGENTS；PRD的FOOD需求；`backend/tests/nutrition/`；涉及撤权再读PRIVACY_LIFECYCLE |
+| 启动、应用装配 | `backend/app.py` → `bootstrap.py`；`runtime.py` | DEVELOPMENT_HANDOFF；`backend/test_module_boundaries.py`；`tests/test_deployment.py` |
+| 计划生成/编辑/启用 | `backend/legacy_api.py`、`plan_generation.py`、`training_program.py`、`periodization.py` | STRENGTH_PROFILE、TRAINING_PROGRAMS、EXECUTABLE_CYCLES；`test_plan_generation.py`、`test_training_program.py`、`test_periodization.py` |
+| 训练、复盘、进阶 | `workouts.py`、`progression.py`、`training_trends.py`、`progression_settings.py` | TRAINING_EXECUTION；`test_workout_execution.py`、`test_training_extensions.py`；跨计划操作读上行 |
+| 画像、力量与RM | `coach.py`、`strength_profile.py`、`legacy_api.py` | STRENGTH_PROFILE；`test_strength_profile.py`；相关引导/画像测试仍在`test_app.py` |
+| 对话、路由、工具执行 | `agent.py`、`services/agent_harness.py`、`agent_routing.py`、`legacy_api.coach_context` | AGENT_ROUTING；`test_agent_health.py`、`test_agent_routing.py` |
+| 登录、账号、会话 | `auth.py`、`database.py` | LOGIN_SETUP；`test_auth.py` |
+| 动作/食品库、译文、外部食品 | `library.py`、`catalog_content.py`、`external_foods.py`、`exercise_*.py` | EXERCISE_SELECTION、EXERCISE_CATALOG_IMPORT；`test_external_exercises.py`、`test_exercise_selection.py`、`test_training_extensions.py` |
+| 健康、活动度 | `health_data.py`、`mobility.py` | ANATOMY_MOBILITY、PRIVACY_LIFECYCLE；`test_mobility.py`、`test_agent_health.py` |
+| 知识、论文、检索与评测 | `knowledge.py`、`research.py`、`services/knowledge_*`、`retrieval_*` | KNOWLEDGE_RETRIEVAL_EVALUATION；`test_knowledge.py`、`test_retrieval_pipeline.py`、`test_retrieval_benchmark.py` |
+| 隐私、缓存、数据库 | `services/privacy.py`、`cache.py`、`database.py`、`migrations/` | PRIVACY_LIFECYCLE、REDIS_CACHE、POSTGRES_ACCEPTANCE；对应专项测试 |
+| 上传、动作视觉 | `legacy_api.py`、`movement_analysis.py` | LIVE_EVALUATION；`test_app.py`媒体测试；Flutter `live/` |
+| 手机UI | `mobile/lib/`，本轮未重排 | 按业务页面定位；TRAINING_EXECUTION、UI_REDESIGN；Flutter对应测试 |
+
+## 依赖方向
+
+- HTTP路由、Agent工具、worker调用业务用例；模块业务不导入ASGI入口。
+- 营养公开入口：`NutritionService`、`schemas`、确定性`rules`及校准`guidance`。API只转换请求并委托，不包含营养计算。
+- 暂保留`services/nutrition.py`、`nutrition_guidance.py`旧导入兼容层，避免其他领域同轮大改；新代码使用模块路径。
+- 当前仍是一进程一数据库配置；`create_app()`不是多租户数据库工厂。`runtime.initialize()`负责显式初始化，生产不自动建表。
+- 后续顺序：计划 → 训练 → 对话 → 知识/媒体；每轮同时迁移用例、测试、文档，保留原API与数据身份。
+
+## 测试定位
+
+共享集成测试环境、owner fixture及合成工厂：`backend/tests/support.py`。营养集成测试由`backend/tests/conftest.py`加载fixture。隔离校验仍在`backend/test_support.py`，在导入应用前执行。
+
+测试必须显式设置`APP_ENV=test`和空`DATABASE_URL`；PG仅通过专用临时集群脚本。命令见DEVELOPMENT_HANDOFF；不把普通BM25/模型替身测试用于知识发布。

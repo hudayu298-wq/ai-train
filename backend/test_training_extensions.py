@@ -2,7 +2,7 @@ import copy
 from datetime import timedelta
 import pytest
 from sqlalchemy import delete,update
-from test_app import module,client,isolate_records,PLAN,workout_payload
+from backend.tests.support import module,client,isolate_records,PLAN,workout_payload
 
 @pytest.fixture(autouse=True)
 def clean_shared():

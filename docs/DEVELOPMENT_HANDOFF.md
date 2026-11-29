@@ -1,12 +1,12 @@
 # 新会话开发交接
 
-更新时间：2026-10-30。目标是无需依赖旧聊天全文，在同一工作区继续开发。
+更新时间：2026-11-29。目标是按模块接手，无需依赖旧聊天全文或通读历史记录。
 
 ## 1. 应怎样打开新窗口
 
-在Codex中为现有项目`D:\ai-train`打开一个 **Local** 会话，并停止旧窗口的并发代码修改。无需新建仓库或重新拉取main。当前大量功能为未提交文件，直接从main创建新worktree/clone会缺失它们。
+在Codex中为现有项目`D:\ai-train`打开一个 **Local** 会话，并停止旧窗口的并发代码修改。2026-11-29基线为main / 438ecf3，先前增量已在该提交；本轮重构未提交，新worktree不会自动携带这些修改。
 
-先读根目录`AGENTS.md`，再读README、PRD、架构、DEV_STATUS。专项文档按任务查[INDEX.md](INDEX.md)。旧窗口上下文不是必要输入，磁盘文件和开发状态是交接依据。
+先读根目录`AGENTS.md`和[模块地图](MODULE_MAP.md)，再读任务所属模块的AGENTS、需求和代码。整体进度才读DEV_STATUS，历史验收按需读history；不要求每次通读README、PRD及架构。
 
 ```powershell
 Set-Location D:\ai-train
@@ -71,7 +71,7 @@ $env:KNOWLEDGE_RETRIEVAL_MODE='bm25'
 
 普通业务测试fixture显式使用`AGENT_ROUTING_MODE=rules`，避免每个无关用例启动ONNX或访问决策服务。`backend/test_agent_routing.py`单独覆盖本地语义分支和Jev/OpenAI原生HTTP协议、拒答/低置信度/超时/预算、领域扩展及中断批次；本机真实ONNX和聊天模型烟雾回执另见DEV_STATUS，不把transport替身当外部模型真实验收。
 
-只改某模块时优先运行相应测试，如`backend/test_strength_profile.py`、`test_external_exercises.py`、`test_periodization.py`、`test_nutrition_guidance.py`、`test_context_consent_audit.py`等，避免反复运行无关的付费评测。
+只改某模块时优先运行相应测试，如`backend/tests/nutrition/`、`backend/test_strength_profile.py`、`test_external_exercises.py`、`test_periodization.py`、`test_context_consent_audit.py`等，避免反复运行无关的付费评测。共享fixture/工厂在`backend/tests/`，不要从其他测试文件导入。
 
 2026-10-26力量画像增量见[STRENGTH_PROFILE](STRENGTH_PROFILE.md)。新生成计划要求胸背腿各一项实际表现，缺失不能调用模型；不能恢复旧版“无RM即清空重量”的规则。旧未启用草稿需重新生成，已保存计划/RM/训练不自动迁移。测试生成成功路径需显式准备三部位合成资料，不可在全局fixture自动补齐，缺失拦截用例仍须覆盖。
 
@@ -117,6 +117,6 @@ $env:ANDROID_HOME='D:\ai-train\.tools\android-sdk'
 
 ## 6. 可直接粘贴到新会话的开场信息
 
-> 在D:\ai-train的当前Local工作区继续练伴开发。请先读AGENTS.md、README.md、docs/PRD.md、docs/ARCHITECTURE_AND_AI.md、docs/DEV_STATUS.md和docs/DEVELOPMENT_HANDOFF.md，再核对git status。当前代码0.5.1、动作库1579条/302套演示；最后确认云端仍0.4.0，本地V2已于2026-10-28通过原两层评测并激活，保留V1回滚；云端未在该轮更新。大量代码未提交，不要从main重建或清理文件。请按我接下来指定的任务继续；若只说“继续”，先给出DEV_STATUS中P0任务的具体待办和已有证据，再推进可独立完成的工作。凭据不输出，APK默认只保存，不自动安装。
+> 在D:\ai-train的当前Local工作区继续练伴开发。先读AGENTS.md并核对git status/branch，再按docs/MODULE_MAP.md定位目标模块及测试；只读取任务必要的需求和专项资料。当前代码0.5.1，基线main / 438ecf3；本轮装配/营养模块重构未提交，不清理已有修改。入口为app.py→bootstrap.py，已迁移营养业务位于modules/nutrition，其余暂在legacy_api及既有模块。上线状态与历史证据按需查DEV_STATUS，不能把本地实现或旧测试当作当前云端回执。凭据不输出，APK默认只保存，不自动安装。
 
 上述文字提供上下文，不代表自动授权推送、云端发布或跨会话发消息；后续具体动作仍依据用户指令及已有授权。

@@ -12,6 +12,8 @@ import database as d
 import mobility as m
 
 
+from backend.tests.mobility_support import body
+
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.delenv('DATABASE_URL', raising=False)
@@ -33,14 +35,6 @@ def client(tmp_path, monkeypatch):
     app.include_router(m.router(lambda:d.connection(path)))
     with TestClient(app,headers={'X-Test-Owner':'owner-a'}) as test_client:
         yield test_client
-
-
-def body(**changes):
-    data={'request_id':'mobility-test-001','side':'left','observed_at':'2026-01-01T08:00:00+08:00',
-        'conditions':{'surface':'same floor','ruler':'ruler-a','assessor':'self'},
-        'practice_completed':True,'pain_score':0,
-        'trials':[{'distance_cm':v,'heel_down':True,'knee_touched_wall':True,'knee_tracks_second_toe':True} for v in (8,8.1,8.2)]}
-    return {**data,**changes}
 
 
 def enabled(client):

@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from PIL import Image,ImageStat
-from test_app import module,client,isolate_records,PLAN
+from backend.tests.support import module,client,isolate_records,PLAN
 from external_exercises import bundle
 from exercise_taxonomy import GROUPS,classify
 

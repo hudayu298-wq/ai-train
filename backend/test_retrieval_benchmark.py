@@ -5,8 +5,8 @@ from collections import Counter
 
 import pytest
 
-from test_app import module, client, isolate_records
-from test_knowledge import clear_knowledge, new_bundle, report_for, retrieval_report_for
+from backend.tests.support import module, client, isolate_records
+from backend.tests.knowledge_support import clear_knowledge, new_bundle, report_for, retrieval_report_for
 from services import (knowledge_store as kb, knowledge_retrieval as retrieval,
     retrieval_benchmark as benchmark, research_store as store, research_worker)
 

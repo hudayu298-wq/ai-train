@@ -2,7 +2,7 @@
 from copy import deepcopy
 import pytest
 from fastapi import HTTPException
-from test_app import module, client, PROFILE, isolate_records, ai_result, complete_strength_profile
+from backend.tests.support import module, client, PROFILE, isolate_records, ai_result, complete_strength_profile
 
 @pytest.mark.parametrize('split,focuses', [(k,v[1]) for k,v in module.training_program.SPLITS.items()])
 @pytest.mark.parametrize('method', ['straight_sets','five_by_five','strength_hypertrophy'])
