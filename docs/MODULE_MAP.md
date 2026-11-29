@@ -4,6 +4,7 @@
 
 | 任务 | 当前代码入口 | 必要阅读与测试 |
 |---|---|---|
+| 手机/Codex Cloud环境 | `scripts/cloud_workspace.py` | CODEX_CLOUD；`tests/test_cloud_workspace.py`；真实密钥和生产库不进入环境快照 |
 | 饮食、营养目标、校准 | `backend/modules/nutrition/` | 模块AGENTS；PRD的FOOD需求；`backend/tests/nutrition/`；涉及撤权再读PRIVACY_LIFECYCLE |
 | 启动、应用装配 | `backend/app.py` → `bootstrap.py`；`runtime.py` | DEVELOPMENT_HANDOFF；`backend/test_module_boundaries.py`；`tests/test_deployment.py` |
 | 计划生成/编辑/启用 | `backend/legacy_api.py`、`plan_generation.py`、`training_program.py`、`periodization.py` | STRENGTH_PROFILE、TRAINING_PROGRAMS、EXECUTABLE_CYCLES；`test_plan_generation.py`、`test_training_program.py`、`test_periodization.py` |

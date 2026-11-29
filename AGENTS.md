@@ -15,7 +15,7 @@
 
 ## 当前工作区
 
-- 项目根目录：`D:\ai-train`，Windows PowerShell。
+- 本机项目根目录：`D:\ai-train`，Windows PowerShell。Codex Cloud为Linux，使用实际仓库根目录，先读`docs/CODEX_CLOUD.md`，不要套用Windows绝对路径或尝试读取本机私有文件。
 - 2026-11-29核查基线为 `main` / `438ecf3`；当前分支和变更以每次实际检查为准。
 - 在同一目录的 Local 模式继续；新worktree不会自动带上当前未提交修改。
 - 不要重置、清理或覆盖已有变更。Git提交、推送和PR按用户本次授权执行，不从历史交付推断新的远程发布授权。
@@ -49,5 +49,7 @@
 测试公共fixture/工厂在 `backend/tests/support.py`，禁止从其他测试用例文件导入；独立隔离防护仍在 `backend/test_support.py`。新模块测试按 `backend/tests/<模块>/` 组织。新增嵌套源码必须纳入评测指纹，保持生产显式迁移、owner、锁、修订及待确认语义。
 
 优先运行与改动有关的测试；完整命令和外部依赖见交接文档。普通业务测试可在当前进程设置 `KNOWLEDGE_RETRIEVAL_MODE=bm25`，减少神经推理时间，但不能把该结果当作神经检索验收。
+
+云端优先用`python3.12 scripts/cloud_workspace.py test <测试路径>`，该命令显式隔离数据库和凭据。依赖/模型/Flutter安装见CODEX_CLOUD；源码提交不等于生产部署。正式APK继续由本机现有签名构建。
 
 低影响文档修改不需要重新运行整套业务测试；核验文件链接和描述与代码的一致性即可。任务结束更新 `docs/DEV_STATUS.md`，注明实际执行的测试、没有执行的门槛及是否部署。
