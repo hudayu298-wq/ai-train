@@ -117,6 +117,6 @@
 - `seed-preview`成功创建独立合成演示库；随机登录文件只保留云端忽略目录、600权限，不打印。3000 loopback上的开发API返回`status=ok`、`mode=multi_user`、`vision_enabled=false`，临时进程已停止；尚未配置/验收手机HTTP Preview入口。
 - Flutter3.47.7官方归档恢复安装成功，锁定pub依赖获取成功；云端首次analyze无问题（8.8秒），Web release构建成功（36.7秒）。完整组件测试首次在布局setUpAll因写死本机字体路径失败，其他82项通过；package URI查询尝试被flutter_tester拒绝，随后改读生成的package_config并规范目录URI。本机原pub缓存缺依赖，重新执行`pub get --enforce-lockfile`后，最终布局11项通过（11秒）。失败日志均保留；最终云端复测另记下条。
 - **云端最终Flutter全套93项通过（59秒），最终analyze无问题（7.7秒），退出码0。** 源码4fba5f2，字体定位修复不改页面或业务断言。日志为`.tools/cloud-flutter-test-verified.log`、`cloud-flutter-analyze-verified.log`、`cloud-flutter-verified.exit`。重启构建后的隔离API，`/app/`返回HTTP200、`/api/health`正常；确认3000监听已清理。旧进程启动于Web构建前，首次`/app/`404，重启后通过，保留失败日志。
-- ai-train安装/启动配置此前已发布；完成上述验证后保存并发布最终环境快照，最终发布状态以环境界面回执为准。本轮不创建额外聊天，尚未通过全新任务重跑安装脚本；已有任务也不会自动获得新快照。源码切换任务前仍须提交推送，环境快照不能代替Git。
+- **ai-train最终开发环境快照已于2026-11-30发布，界面回执“环境已发布”。** 快照源码为cfed421，包含上述已验证依赖、模型、Flutter与Web产物；本条发布回执随后单独提交Git。本轮不创建额外聊天，尚未通过全新任务重跑安装脚本；已有任务也不会自动获得新快照。源码切换任务前仍须提交推送，环境快照不能代替Git。
 - 保留失败：最初模型下载被未列入域名的HF重定向拒绝，按实际目标补充`us.aws.cdn.hf.co`后校验通过；最初Flutter清单路径404已修正；上次中断遗留不完整SDK导致Dart下载/解压失败，现以原子解压和隔离旧目录恢复。原日志保留在云端`.tools/cloud-setup*`、`cloud-model-retry*`、`cloud-sdk-*`、`cloud-final-setup.log`；恢复日志为`cloud-recovery-setup.log`，未将失败记录改为通过。
 - 未执行生产服务器部署、PG/pgvector/真实模型质量评测、Android SDK许可及正式APK构建/安装、知识激活；SMTP/微信/真实AI密钥仍需本人通过保险库按需配置。正式签名留本机，手机开发不依赖本机用户库。
