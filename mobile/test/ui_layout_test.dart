@@ -217,9 +217,9 @@ void main() {
     final flutterPackage = (packageConfig['packages'] as List)
         .cast<Map<String, dynamic>>()
         .singleWhere((package) => package['name'] == 'flutter');
-    final flutterPackageRoot = packageConfigFile.absolute.uri.resolve(
-      flutterPackage['rootUri'] as String,
-    );
+    final flutterPackageRoot = Directory.fromUri(
+      packageConfigFile.absolute.uri.resolve(flutterPackage['rootUri'] as String),
+    ).uri;
     final icons = FontLoader('MaterialIcons')
       ..addFont(
         File.fromUri(
