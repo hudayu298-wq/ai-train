@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -210,10 +211,18 @@ void main() {
     final font = FontLoader('LianbanSans')
       ..addFont(rootBundle.load('assets/fonts/NotoSansSC-Regular.otf'));
     await font.load();
+    final flutterLibrary = await Isolate.resolvePackageUri(
+      Uri.parse('package:flutter/material.dart'),
+    );
+    if (flutterLibrary == null) {
+      throw StateError('Cannot locate the Flutter SDK material library');
+    }
     final icons = FontLoader('MaterialIcons')
       ..addFont(
-        File(
-          '../.tools/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+        File.fromUri(
+          flutterLibrary.resolve(
+            '../../../bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+          ),
         ).readAsBytes().then(ByteData.sublistView),
       );
     await icons.load();
