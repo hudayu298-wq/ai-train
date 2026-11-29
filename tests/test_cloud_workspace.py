@@ -1,7 +1,16 @@
 """Cloud dev commands must never inherit a workstation's production settings."""
 from pathlib import Path
+import argparse
+import pytest
 
 from scripts import cloud_workspace as cloud
+
+
+def test_cloud_preview_rejects_reserved_system_ports():
+    assert cloud.preview_port('3000') == 3000
+    for port in cloud.RESERVED_PORTS:
+        with pytest.raises(argparse.ArgumentTypeError):
+            cloud.preview_port(str(port))
 
 
 def test_cloud_commands_mask_database_credentials_and_external_side_effects(monkeypatch, tmp_path):

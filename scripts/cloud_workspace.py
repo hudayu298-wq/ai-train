@@ -12,6 +12,14 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / '.tools/codex-cloud'
 FLUTTER_VERSION = '3.47.7'
+RESERVED_PORTS = {22, 8000, 8001, 8080, 8081, 8082, 8083, 8085, 9222, 31460, 50002}
+
+
+def preview_port(value):
+    port = int(value)
+    if not 1024 <= port <= 65535 or port in RESERVED_PORTS:
+        raise argparse.ArgumentTypeError('Choose an unreserved Cloud HTTP preview port, normally 3000')
+    return port
 
 
 def environment(*, test=False, real_ai=False):
@@ -137,6 +145,8 @@ def main():
     sub.add_parser('seed-preview')
     serve = sub.add_parser('serve')
     serve.add_argument('--real-ai', action='store_true')
+    serve.add_argument('--host', choices=['127.0.0.1', '0.0.0.0'], default='127.0.0.1')
+    serve.add_argument('--port', type=preview_port, default=3000)
     args = parser.parse_args()
     if args.command == 'setup':
         setup(args)
@@ -157,7 +167,7 @@ print('Pinned embedding and reranker integrity + real CPU inference passed (not 
     elif args.command == 'seed-preview':
         seed_preview()
     else:
-        run([python_path(), '-m', 'uvicorn', 'backend.app:app', '--host', '127.0.0.1', '--port', '8000'],
+        run([python_path(), '-m', 'uvicorn', 'backend.app:app', '--host', args.host, '--port', str(args.port)],
             env=environment(real_ai=args.real_ai))
 
 
