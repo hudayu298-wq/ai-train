@@ -530,7 +530,7 @@ def router(path, data_dir):
         with d.connection(path) as store:
             rows = store.conn.execute(select(d.records_table.c.kind, d.records_table.c.id,
                 d.records_table.c.payload).where(d.records_table.c.user_id == d.owner(),
-                    d.records_table.c.kind.not_in(('cache_meta','privacy_meta')))).mappings()
+                    d.records_table.c.kind.not_in(('cache_meta','privacy_meta','memory_job','memory_head','memory_exclusion','memory_state')))).mappings()
             return {'exported_at': d.now(), 'records': list(rows),
                 'health_measurements': list(store.conn.execute(select(d.measurements.c.id, d.measurements.c.payload)
                     .where(d.measurements.c.user_id == d.owner())).mappings()),

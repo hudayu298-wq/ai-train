@@ -53,10 +53,10 @@ BASE_KEYS = {'today', 'coach_persona', 'video_evidence_available', 'knowledge_re
 CONTEXT_KEYS = {
     'health': {'known_profile', 'health_context', 'mobility_context', 'training_memory'},
     'plan': {'known_profile', 'strength_profile', 'current_plan', 'rm', 'training_memory',
-        'health_context', 'mobility_context', 'related_exercise_details', 'reminder_settings'},
-    'nutrition': {'known_profile', 'nutrition'},
+        'health_context', 'mobility_context', 'related_exercise_details', 'reminder_settings', 'recalled_memory'},
+    'nutrition': {'known_profile', 'nutrition', 'recalled_memory'},
     'training': {'known_profile', 'strength_profile', 'current_plan', 'rm', 'training_memory',
-        'health_context', 'mobility_context', 'related_exercise_details'},
+        'health_context', 'mobility_context', 'related_exercise_details', 'recalled_memory'},
     'knowledge': {'related_exercise_details'},
     'profile': {'known_profile', 'strength_profile', 'reminder_settings'},
     'general': set(),
@@ -204,6 +204,8 @@ def context_view(context,route):
     keys=context_keys(route)
     value={k:copy.deepcopy(v) for k,v in context.items() if keys is None or k in keys}
     if 'known_profile' in value:value['known_profile']=profile_view(value['known_profile'],route)
+    if keys is not None and 'recalled_memory' in value:
+        value['recalled_memory'] = [row for row in value['recalled_memory'] if row['domain'] in route['domains']]
     # Omitted is distinct from revoked; no health values enter unrelated domains.
     for key in ('health_context','mobility_context'):
         value.setdefault(key,{'enabled':False,'omitted_for_route':True})

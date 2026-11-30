@@ -230,8 +230,8 @@ def memory(db):
     return db.cached_user('training_memory',[today().isoformat()],lambda:_memory(db))
 
 
-def _memory(db):
-    all_items = history(db)
+def _memory(db, ignored_ids=()):
+    all_items = [row for row in history(db) if row['id'] not in ignored_ids]
     if not all_items:
         return {'session_count': 0, 'training_days_last_28': 0, 'last_training_day': None,
                 'total_sets': 0, 'exercise_progress': [], 'recent_sessions': [], 'recent_discomfort': [],
@@ -259,8 +259,8 @@ def _memory(db):
         'note': '已确认训练记录形成的动态档案；AI建议不等同于用户事实，训练量不等同于进步，不自动修改经验等级、训练限制或RM。'}
 
 
-def model_memory(db):
-    value=memory(db)
+def model_memory(db, *, ignored_ids=()):
+    value = _memory(db, ignored_ids) if ignored_ids else memory(db)
     for session in value.get('recent_sessions',[]):
         session.pop('ai_review',None)
     return value
@@ -415,7 +415,7 @@ def review_service(connection, require_weighted, context_provider):
                 workout['ai_review']=None
                 db.write('workout',workout_id,workout)
             snapshot = revision(db)
-        context = context_provider('训练结束复盘 持续训练 ' + ' '.join(require_weighted(e['exercise_id'])['name'] for e in workout['exercises'][:3]))
+        context = context_provider('训练结束复盘 持续训练 ' + ' '.join(require_weighted(e['exercise_id'])['name'] for e in workout['exercises'][:3]), purpose='review')
         try:from .services import context as context_service
         except ImportError:from services import context as context_service
         context = context_service.compact(context)

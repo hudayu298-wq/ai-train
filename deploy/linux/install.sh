@@ -75,7 +75,7 @@ chown -hR root:liftlab "$release_dir"
 chmod -R u=rwX,g=rX,o= "$release_dir"
 
 previous="$(readlink -f "$base/current" 2>/dev/null || true)"
-systemctl stop liftlab-agent.timer liftlab-agent.service 2>/dev/null || true
+systemctl stop liftlab-agent.timer liftlab-agent.service liftlab-memory.timer liftlab-memory.service 2>/dev/null || true
 was_active=0
 systemctl is-active --quiet liftlab.service && was_active=1
 # Take a stable pre-deployment snapshot with the writer stopped.
@@ -132,13 +132,13 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO liftlab_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE liftlab_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO liftlab_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE liftlab_owner IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO liftlab_app;
 SQL
-for name in liftlab.service liftlab-backup.service liftlab-backup.timer liftlab-mail.service liftlab-mail.timer liftlab-agent.service liftlab-agent.timer; do
+for name in liftlab.service liftlab-backup.service liftlab-backup.timer liftlab-mail.service liftlab-mail.timer liftlab-agent.service liftlab-agent.timer liftlab-memory.service liftlab-memory.timer; do
   install -m 0644 "$source_dir/deploy/linux/$name" "/etc/systemd/system/$name"
 done
 ln -s "$release_dir" "$base/current.next"
 mv -Tf "$base/current.next" "$base/current"
 systemctl daemon-reload
-systemctl enable liftlab.service liftlab-backup.timer liftlab-mail.timer liftlab-agent.timer
+systemctl enable liftlab.service liftlab-backup.timer liftlab-mail.timer liftlab-agent.timer liftlab-memory.timer
 if ! systemctl restart liftlab.service; then
   echo 'Service failed to start; the health check below will restore the previous release.' >&2
 fi
@@ -162,7 +162,7 @@ if [[ "$healthy" != 1 ]]; then
 fi
 systemctl start liftlab-backup.timer
 systemctl start liftlab-mail.timer
-systemctl start liftlab-agent.timer
+systemctl start liftlab-agent.timer liftlab-memory.timer
 systemctl start liftlab-backup.service
 "$release_dir/.venv/bin/python" - <<'PY'
 import json

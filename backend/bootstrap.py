@@ -51,6 +51,9 @@ def create_app():
     app.include_router(api.health_data.router(connection))
     app.include_router(api.mobility.router(connection))
     app.include_router(api.coach.router(connection, api.Profile, api.coach_context))
+    app.include_router(api.memory.router(connection, api.coach.facts, api.coach.LABELS,
+        lambda db, field, value: api.coach.edit_memory_fact(db, field, value, api.Profile),
+        lambda db, field: api.coach.forget_fact(db, field, api.Profile), api.nutrition_today))
     app.include_router(api.reminders.router(connection, api.Profile))
     app.include_router(api.workouts.router(connection, api.require_weighted, api.coach_context))
     app.include_router(api.progression.router(connection, api.get_profile, api.get_rm, api.assess_plan))

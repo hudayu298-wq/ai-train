@@ -162,6 +162,7 @@ class Store:
     def __init__(self, conn):
         self.conn = conn
         self._private_dirty = False
+        self._sqlite_write_locked = False
         self._memo = {}
         self._purges = set()
 
@@ -206,7 +207,11 @@ class Store:
         for scope,uid in self._purges:cache.purge_private(scope,uid)
 
     def lock_user(self):
-        # Serializes a user's atomic profile/chat/workout updates, including deletion.
+        # SQLite ignores FOR UPDATE; serialize writers before checking snapshots.
+        if self.conn.dialect.name == 'sqlite' and not self._sqlite_write_locked:
+            self.conn.execute(update(users).where(users.c.id == owner(),
+                users.c.active.is_(True)).values(active=users.c.active))
+            self._sqlite_write_locked = True
         row = self.conn.execute(select(users.c.id).where(
             users.c.id == owner(), users.c.active.is_(True)).with_for_update()).first()
         if not row:
@@ -232,6 +237,20 @@ class Store:
         if limit is not None:
             query = query.limit(limit)
         return [{'id': row.id, **row.payload} for row in self.conn.execute(query)]
+
+    def record_page(self, kind, *, after=None, before=None, limit=None, ascending=False, exclude=()):
+        query = select(records_table.c.id, records_table.c.seq, records_table.c.payload).where(
+            records_table.c.user_id == owner(), records_table.c.kind == kind)
+        if after is not None:
+            query = query.where(records_table.c.seq > after)
+        if before is not None:
+            query = query.where(records_table.c.seq < before)
+        if exclude:
+            query = query.where(records_table.c.id.not_in(exclude))
+        query = query.order_by(records_table.c.seq.asc() if ascending else records_table.c.seq.desc())
+        if limit is not None:
+            query = query.limit(limit)
+        return [{**row.payload, 'id': row.id, 'seq': row.seq} for row in self.conn.execute(query)]
 
     def write(self, kind, key, payload, replace=True):
         self.lock_user()

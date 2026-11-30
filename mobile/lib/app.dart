@@ -16,6 +16,7 @@ import 'fitness_onboarding.dart';
 import 'training_tools_page.dart';
 import 'library_page.dart';
 import 'coach_chat.dart';
+import 'coach_memory.dart';
 import 'coach_avatar.dart';
 import 'reminders/coach_reminders.dart';
 import 'reminders/reminder_page.dart';
@@ -630,6 +631,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       panel('我的用户画像', [
+        TextButton.icon(
+          icon: const Icon(Icons.history),
+          label: const Text('查看教练记忆'),
+          onPressed: () async {
+            await Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => CoachMemoryPage(
+                  request: (path, method, body) =>
+                      request(path, method: method, body: body),
+                ),
+              ),
+            );
+            if (mounted) {
+              await loadCoachProfile();
+              await refresh();
+            }
+          },
+        ),
         TextButton.icon(
           onPressed: openOnboarding,
           icon: const Icon(Icons.auto_awesome),
