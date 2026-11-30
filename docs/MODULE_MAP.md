@@ -11,6 +11,7 @@
 | 训练、复盘、进阶 | `workouts.py`、`progression.py`、`training_trends.py`、`progression_settings.py` | TRAINING_EXECUTION；`test_workout_execution.py`、`test_training_extensions.py`；跨计划操作读上行 |
 | 画像、力量与RM | `coach.py`、`strength_profile.py`、`legacy_api.py` | STRENGTH_PROFILE；`test_strength_profile.py`；相关引导/画像测试仍在`test_app.py` |
 | 对话、路由、工具执行 | `agent.py`、`services/agent_harness.py`、`agent_routing.py`、`legacy_api.coach_context` | AGENT_ROUTING；`test_agent_health.py`、`test_agent_routing.py` |
+| 教练记忆 | `backend/memory.py`、`memory_worker.py`、`mobile/lib/coach_memory.dart` | [记忆系统](MEMORY_SYSTEM_DESIGN.md)；`backend/tests/memory/`；授权变更见 PRIVACY_LIFECYCLE |
 | 登录、账号、会话 | `auth.py`、`database.py` | LOGIN_SETUP；`test_auth.py` |
 | 动作/食品库、译文、外部食品 | `library.py`、`catalog_content.py`、`external_foods.py`、`exercise_*.py` | EXERCISE_SELECTION、EXERCISE_CATALOG_IMPORT；`test_external_exercises.py`、`test_exercise_selection.py`、`test_training_extensions.py` |
 | 健康、活动度 | `health_data.py`、`mobility.py` | ANATOMY_MOBILITY、PRIVACY_LIFECYCLE；`test_mobility.py`、`test_agent_health.py` |

@@ -13,9 +13,9 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field, ValidationError, ConfigDict
 from typing import Literal
 try:
-    from . import training_program, plan_generation
+    from . import memory, training_program, plan_generation
 except ImportError:
-    import training_program, plan_generation
+    import memory, training_program, plan_generation
 try:
     from . import ai_planner, library, movement_analysis, coach, reminders, workouts, database, auth, progression, health_data, agent, research
     from .services import research_store, knowledge_store,privacy
@@ -276,7 +276,13 @@ def get_profile():
 
 @router.put('/api/profile')
 def put_profile(profile: Profile):
-    return save('profile', profile.model_dump(), 'local-profile')
+    with connection() as db:
+        db.lock_user()
+        before = coach.facts(db)
+        payload = profile.model_dump()
+        db.write('profile', 'local-profile', payload)
+        memory.changes(db, before, coach.facts(db), coach.LABELS, 'profile')
+    return {'id': 'local-profile', **payload}
 
 @router.post('/api/plans')
 def save_user_plan(plan: UserPlan):
@@ -337,6 +343,8 @@ def save_user_plan(plan: UserPlan):
                 raise HTTPException(409, '基础知识版本或来源已变化，请重新生成AI计划')
             if draft.get('effective_until') and draft['effective_until'] < nutrition_today().isoformat():
                 raise HTTPException(409, '临时周计划已过期，请重新生成')
+            if draft.get('memory_revision') != memory.revision(db):
+                raise HTTPException(409, '教练记忆已变化，请重新生成AI计划')
             if draft.get('base_plan_id') != (current or {}).get('id'):
                 raise HTTPException(409, '当前计划已更新，请重新生成')
         if base_plan_id and (not current or current['id'] != base_plan_id):
@@ -371,7 +379,8 @@ def save_user_plan(plan: UserPlan):
             'base_plan_id': (current or {}).get('id'), 'version': (current or {}).get('version', 0) + 1,
             'cycle_id': current.get('cycle_id', current['id']) if base_plan_id else key,
             'cycle_week': current.get('cycle_week', 1) if base_plan_id else 1,
-            'created_on': nutrition_today().isoformat(), 'source': 'ai' if draft else 'user',
+            'created_on': nutrition_today().isoformat(), 'effective_at': database.now().isoformat(),
+            'source': 'ai' if draft else 'user',
             'note': 'AI生成、用户确认的训练计划。' if draft else '用户确认修改的训练计划。'}
         saved['cycle_weeks'] = requested_cycle_weeks or saved.get('cycle_weeks', 4)
         if not base_plan_id:
@@ -498,6 +507,11 @@ async def generate_plan_for(overrides=None):
         private_revision=privacy.revision(db)
         coach_snapshot = coach.state(db)['facts']
         training_snapshot = workouts.model_memory(db)
+        memory_revision = memory.revision(db)
+        hidden = memory.hidden_workouts(memory.exclusions(db))
+        visible_training_model = workouts.model_memory(db, ignored_ids=hidden) if hidden else training_snapshot
+        recalled = memory.context(db, coach_snapshot, coach.LABELS, '', [],
+                                  purpose='plan', day=nutrition_today())
         training_revision = workouts.revision(db)
         base_plan_id = (progression.active_plan(db) or {}).get('id')
         health_snapshot = health_data.summarize(db, for_ai=True)
@@ -553,6 +567,8 @@ async def generate_plan_for(overrides=None):
             raise HTTPException(409, '生成过程中画像或RM已变化，请重新生成')
         with connection() as db:
             privacy.require(db,private_revision)
+            if memory.revision(db) != memory_revision or (progression.active_plan(db) or {}).get('id') != base_plan_id:
+                raise HTTPException(409, '生成过程中记忆或计划已变化，请重新生成')
             current_strength = strength_profile.state(db)
             if not current_strength['ready'] or current_strength['revision'] != strength_snapshot['revision']:
                 raise HTTPException(409, '生成过程中力量资料已变化，请重新生成')
@@ -567,7 +583,8 @@ async def generate_plan_for(overrides=None):
             if knowledge_store.revision(db) != foundation_revision:
                 raise HTTPException(409, '生成过程中基础知识或来源已变化，请重新生成')
     model_profile = {**effective_profile,
-        'training_memory': training_snapshot, 'health_context': health_snapshot, 'mobility_context': mobility_snapshot,
+        'training_memory': visible_training_model,
+        'recalled_memory': recalled, 'health_context': health_snapshot, 'mobility_context': mobility_snapshot,
         'published_evidence': evidence, 'knowledge_release_id': knowledge['id'], 'foundation_knowledge': foundation,
         'cycle_product_policy': periodization.POLICY, 'regional_strength': strength_snapshot,
         'training_program_contract': program_contract,
@@ -596,7 +613,7 @@ async def generate_plan_for(overrides=None):
         generated['risk_warnings'].append('已记录伤病或训练限制：' + profile['restrictions'] + '。仅作风险提示，不代表已获医疗许可；避开引起不适的动作。')
     assert_snapshot_current()
     draft = save('plan_draft', {**generated, 'training_program_version': training_program.VERSION, 'model': model, 'profile_snapshot': profile,
-        'coach_profile_snapshot': coach_snapshot, 'training_revision': training_revision, 'base_plan_id': base_plan_id,
+        'coach_profile_snapshot': coach_snapshot, 'memory_revision': memory_revision, 'training_revision': training_revision, 'base_plan_id': base_plan_id,
         'rm_snapshot': rm_snapshot, 'strength_revision': strength_snapshot['revision'], 'load_reference_version': strength_profile.VERSION,
         'health_revision': health_revision, 'mobility_revision':mobility_revision, 'effective_profile': effective_profile,
         'requested_schedule': overrides, 'knowledge_release_id': knowledge['id'], 'foundation_revision': foundation_revision,
@@ -637,9 +654,11 @@ def delete_legacy_training(record_id:str):
 def get_training():
     return records('training')
 
-def coach_context(message, *, include_foundation=True, include_evidence=True, sections=None):
+def coach_context(message, *, include_foundation=True, include_evidence=True, sections=None, purpose='chat'):
     def wanted(key):return sections is None or key in sections
-    exercises = exercise_entries() if wanted('exercise_catalog') or wanted('related_exercise_details') else []
+    needs_exercises = wanted('exercise_catalog') or wanted('related_exercise_details') or (
+        wanted('recalled_memory') and wanted('training_memory'))
+    exercises = exercise_entries() if needs_exercises else []
     related = [e for e in exercises if any(term and term in message for term in
                [e['name'], *e.get('aliases', [])])]
     with connection() as db:
@@ -652,17 +671,30 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
         'video_evidence_available': False,
         }
         if wanted('reminder_settings'):data['reminder_settings']=reminder_settings
-        if wanted('training_memory'):data['training_memory']=workouts.memory(db)
+        blocked = memory.exclusions(db)
+        hidden = memory.hidden_workouts(blocked)
+        if wanted('training_memory'):
+            data['training_memory'] = workouts.model_memory(db, ignored_ids=hidden)
+        if wanted('recalled_memory'):
+            allowed = None if sections is None else {domain for domain, key in (
+                ('training', 'training_memory'),
+                ('nutrition', 'nutrition'), ('plan', 'current_plan')) if wanted(key)}
+            data['recalled_memory'] = memory.context(db, coach.facts(db), coach.LABELS, message, related,
+                purpose=purpose, day=nutrition_today(), allowed_domains=allowed)
+
         if wanted('known_profile'):data['known_profile']=coach.facts(db)
         if wanted('strength_profile'):data['strength_profile']=strength_profile.state(db)
         if wanted('health_context'):data['health_context']=health_data.summarize(db,for_ai=True)
         if wanted('mobility_context'):data['mobility_context']=mobility.summarize_for_ai(db)
         if include_evidence:data['published_evidence']=research_store.retrieve(db,message,release=knowledge)
         if include_foundation:data['foundation_knowledge']=knowledge_store.context(db,message,limit=3)
-    if wanted('nutrition'):data['nutrition']=nutrition_summary()
+    if wanted('nutrition'):data['nutrition']={} if 'nutrition-today' in blocked else nutrition_summary()
     if wanted('rm'):data['rm']=get_rm()
-    if wanted('current_plan'):data['current_plan']=get_plans()[:1]
-    if wanted('recent_training'):data['recent_training']=get_training()[:5]
+    if wanted('current_plan'):
+        data['current_plan'] = [plan for plan in get_plans()[:1] if 'plan-' + plan['id'] not in blocked]
+    if wanted('recent_training'):
+        data['recent_training'] = [row for row in get_training() if row['id'] not in hidden
+                                   and row.get('workout_id') not in hidden][:5]
     if wanted('exercise_catalog'):
         data['exercise_catalog']=[{k:e.get(k) for k in
             ('id','name','type','movement_pattern','body_regions','weight_basis','realtime_supported')}

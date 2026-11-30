@@ -10,10 +10,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 try:
-    from . import coach, coaches, database as d, health_data, workouts, exercise_selection, external_exercises, catalog_content, exercise_content
+    from . import coach, coaches, memory, database as d, health_data, workouts, exercise_selection, external_exercises, catalog_content, exercise_content
     from .services import agent_harness as harness, agent_routing as routing, context as context_service, research_store, model_gateway, prompt_registry, knowledge_store,privacy
 except ImportError:
     import coach
+    import memory
     import coaches
     import database as d
     import health_data
@@ -324,7 +325,8 @@ class AgentService:
                 if any(c not in cited for c in output.citations):
                     raise HTTPException(502, 'Agent引用不在实际检索结果中')
                 if changes:
-                    coach.apply_profile(db, changes, self.profile_model, key)
+                    coach.apply_message_profile(db, changes, evidence, self.profile_model,
+                                                'coach-turn-' + value['input']['request_id'])
                     # Plans generated before a simultaneous profile update require regeneration.
                     for action in db.records('agent_action', limit=100):
                         if action['run_id'] == key and action['kind'] == 'plan' and action['status'] == 'pending':
@@ -336,6 +338,7 @@ class AgentService:
                 db.write('coach_turn', 'coach-turn-' + value['input']['request_id'], {**result,
                     'context_access':coach.context_access(db),
                     'model': model, 'created_at': d.now().isoformat(), 'prompt_version': coach.PROMPT_VERSION})
+                memory.queue_dialogue(db)
                 return result
         except (HTTPException, TimeoutError, ValueError, TypeError) as exc:
             value.update(status='failed', error=exc.detail if isinstance(exc, HTTPException) and isinstance(exc.detail, str) else 'Agent任务未完成，已保留执行记录，可重试或查看操作草稿')

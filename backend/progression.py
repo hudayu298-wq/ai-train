@@ -110,10 +110,11 @@ def router(connection, get_profile, get_rm, assess_plan):
                 raise HTTPException(409, '计划已继续更新，请通过修改当前计划调整目标')
             previous = db.read('plan', event['from_plan_id'])
             key = str(uuid4())
-            restored = {**previous, 'source': 'user', 'version': current['version'] + 1,
+            undone_at = datetime.now(timezone.utc).isoformat()
+            restored = {**previous, 'source': 'user', 'effective_at': undone_at, 'version': current['version'] + 1,
                 'base_plan_id': current['id'], 'latest_change': None, 'note': '已撤销上一次AI进阶，恢复对应训练目标。'}
             db.write('plan', key, restored)
-            event['undone_by'] = key
+            event.update(undone_by=key, undone_at=undone_at)
             db.write('plan_change', event_id, event)
         return {'plan_id': key, 'undone': True}
 

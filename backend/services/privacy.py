@@ -88,7 +88,7 @@ def plan_targets(plan,*,invalidated=True):
     keep=('id','name','source','version','base_plan_id','generation_id','cycle_id','cycle_week','cycle_weeks',
         'week_attempt','cycle_schedule_origin','cycle_policy_version','cycle_started_on','week_started_on',
         'cycle_reviewed_on','cycle_complete','effective_until','split_type','training_program_version',
-        'created_at','created_on','previous_cycle_id')
+        'created_at','created_on','effective_at','previous_cycle_id')
     value={k:deepcopy(plan[k]) for k in keep if k in plan}
     value['days']=target_days(plan.get('days',[]),invalidated=invalidated)
     if 'cycle_baseline_days' in plan:value['cycle_baseline_days']=target_days(plan['cycle_baseline_days'],invalidated=invalidated)
@@ -118,6 +118,9 @@ def invalidate(db,*,reason,domains):
     stamp=d.now().isoformat()
     db.write('privacy_meta','context_epoch',{'nonce':uuid4().hex,'reason':reason,'updated_at':stamp})
     db.invalidate_private_cache()
+    for row in db.records('memory_summary'):
+        db.remove('memory_summary',row['id'])
+    db.remove('memory_job','dialogue')
     for row in db.records('agent_run'):
         value=invalid_run(row);value.pop('id',None)
         db.write('agent_run',row['id'],value)
