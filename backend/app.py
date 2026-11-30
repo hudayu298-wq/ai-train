@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError, ConfigDict
 from typing import Literal
 try:
-    from . import ai_planner, library, movement_analysis, coach, reminders, workouts, database, auth, progression
+    from . import ai_planner, library, movement_analysis, coach, reminders, workouts, database, auth, progression, memory
 except ImportError:
     import ai_planner
     import library
@@ -28,6 +28,7 @@ except ImportError:
     import database
     import auth
     import progression
+    import memory
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / '.env', override=False)
@@ -241,7 +242,13 @@ def get_profile():
 
 @app.put('/api/profile')
 def put_profile(profile: Profile):
-    return save('profile', profile.model_dump(), 'local-profile')
+    with connection() as db:
+        db.lock_user()
+        before = coach.facts(db)
+        payload = profile.model_dump()
+        db.write('profile', 'local-profile', payload)
+        memory.changes(db, before, coach.facts(db), coach.LABELS, 'profile')
+    return {'id': 'local-profile', **payload}
 
 @app.post('/api/plans')
 def save_user_plan(plan: UserPlan):
@@ -267,6 +274,8 @@ def save_user_plan(plan: UserPlan):
                 raise HTTPException(409, '画像偏好已变化，请重新生成AI计划')
             if draft.get('training_revision') != workouts.revision(db):
                 raise HTTPException(409, '训练档案已变化，请重新生成AI计划')
+            if draft.get('memory_revision') != memory.revision(db):
+                raise HTTPException(409, '教练记忆已变化，请重新生成AI计划')
             if draft.get('base_plan_id') != (current or {}).get('id'):
                 raise HTTPException(409, '当前计划已更新，请重新生成')
         if base_plan_id and (not current or current['id'] != base_plan_id):
@@ -287,7 +296,8 @@ def save_user_plan(plan: UserPlan):
             'base_plan_id': (current or {}).get('id'), 'version': (current or {}).get('version', 0) + 1,
             'cycle_id': current.get('cycle_id', current['id']) if base_plan_id else key,
             'cycle_week': current.get('cycle_week', 1) if base_plan_id else 1,
-            'created_on': nutrition_today().isoformat(), 'source': 'ai' if draft else 'user',
+            'created_on': nutrition_today().isoformat(), 'effective_at': database.now().isoformat(),
+            'source': 'ai' if draft else 'user',
             'note': 'AI生成、用户确认的训练计划。' if draft else '用户确认修改的训练计划。'}
         db.write('plan', key, saved)
     return {'id': key, **saved, 'assessment': assess_plan(saved)}
@@ -310,9 +320,12 @@ async def generate_plan():
     rm_snapshot = get_rm()
     with connection() as db:
         coach_snapshot = coach.state(db)['facts']
-        training_snapshot = workouts.memory(db)
+        hidden = memory.hidden_workouts(memory.exclusions(db))
+        training_snapshot = workouts.context_memory(db, ignored_ids=hidden)
         training_revision = workouts.revision(db)
         base_plan_id = (progression.active_plan(db) or {}).get('id')
+        memory_revision = memory.revision(db)
+        recalled = memory.context(db, coach_snapshot, coach.LABELS, '', [], purpose='plan', day=nutrition_today())
     baselines = {r['exercise_id']: r for r in rm_snapshot if r['confirmed_maximum']
         and r['reference_1rm_kg'] and (nutrition_today() - date.fromisoformat(r['measured_on'])).days <= 90}
     available = [e for e in exercise_entries() if e['type'] == 'weighted']
@@ -325,7 +338,7 @@ async def generate_plan():
     schema['x-exercise-catalog'] = [{k: e.get(k) for k in ('id', 'name', 'category', 'equipment', 'weight_basis',
         'body_regions', 'joint_actions', 'primary_muscles')} for e in available]
     raw, model = await ai_planner.generate({**profile, **coach_snapshot,
-        'training_memory': training_snapshot}, baselines, schema)
+        'training_memory': training_snapshot, 'recalled_memory': recalled}, baselines, schema)
     try:
         generated = AIPlan.model_validate(raw).model_dump()
         if len(generated['days']) != profile['days'] or len({d['name'] for d in generated['days']}) != profile['days']:
@@ -364,13 +377,19 @@ async def generate_plan():
     if get_profile() != profile or get_rm() != rm_snapshot:
         raise HTTPException(409, '生成过程中画像或RM已变化，请重新生成')
     with connection() as db:
+        db.lock_user()
+        if memory.revision(db) != memory_revision or (progression.active_plan(db) or {}).get('id') != base_plan_id:
+            raise HTTPException(409, '生成过程中记忆或计划已变化，请重新生成')
         if coach.state(db)['facts'] != coach_snapshot:
             raise HTTPException(409, '生成过程中画像偏好已变化，请重新生成')
         if workouts.revision(db) != training_revision:
             raise HTTPException(409, '生成过程中训练档案已变化，请重新生成')
-    draft = save('plan_draft', {**generated, 'model': model, 'profile_snapshot': profile,
-        'coach_profile_snapshot': coach_snapshot, 'training_revision': training_revision, 'base_plan_id': base_plan_id,
-        'rm_snapshot': rm_snapshot, 'created_on': nutrition_today().isoformat()})
+        draft_id = str(uuid4())
+        payload = {**generated, 'model': model, 'profile_snapshot': profile, 'memory_revision': memory_revision,
+            'coach_profile_snapshot': coach_snapshot, 'training_revision': training_revision, 'base_plan_id': base_plan_id,
+            'rm_snapshot': rm_snapshot, 'created_on': nutrition_today().isoformat()}
+        db.write('plan_draft', draft_id, payload)
+    draft = {'id': draft_id, **payload}
     return {**draft, 'generation_id': draft['id'], 'assessment': assess_plan(draft)}
 
 def nutrition_target(profile):
@@ -452,20 +471,34 @@ def add_training(training: Training):
 def get_training():
     return records('training')
 
-def coach_context(message):
+def coach_context(message, purpose='chat'):
     exercises = exercise_entries()
     related = [e for e in exercises if any(term and term in message for term in
                [e['name'], *e.get('aliases', [])])]
     with connection() as db:
         reminder_settings = reminders.preferences(db)
-        training_memory = workouts.memory(db)
-        known_profile = coach.state(db)['facts']
+        blocked = memory.exclusions(db)
+        hidden = memory.hidden_workouts(blocked)
+        training_memory = workouts.context_memory(db, ignored_ids=hidden,
+                                                exercise_ids={e['id'] for e in related})
+        active = progression.active_plan(db)
+        known_profile = coach.facts(db)
+        recalled = memory.context(db, known_profile, coach.LABELS, message, related,
+                                  purpose=purpose, day=nutrition_today())
+    current_plan = []
+    if active and 'plan-' + active['id'] not in blocked:
+        current_plan.append({**{k: v for k, v in active.items()
+                                if k in ('id', 'note', 'created_on', *memory.PLAN_FIELDS)},
+                             'assessment': assess_plan(active)})
     return {
         'coach_persona': {'id': reminder_settings['coach_id'], 'coach_name': reminder_settings['coach_name'], 'virtual_character': True},
         'reminder_settings': reminder_settings,
         'today': nutrition_today().isoformat(),
-        'nutrition': nutrition_summary(), 'rm': get_rm(),
-        'current_plan': get_plans()[:1], 'recent_training': get_training()[:5],
+        'nutrition': None if 'nutrition-today' in blocked else nutrition_summary(), 'rm': get_rm(),
+        'current_plan': current_plan,
+        'recent_training': [row for row in get_training() if row['id'] not in hidden
+                            and row.get('workout_id') not in hidden][:5],
+        'recalled_memory': recalled,
         'training_memory': training_memory,
         'known_profile': known_profile,
         'exercise_catalog': [{k: e.get(k) for k in
@@ -478,8 +511,11 @@ def coach_context(message):
     }
 
 app.include_router(coach.router(connection, Profile, coach_context))
+app.include_router(memory.router(connection, coach.facts, coach.LABELS,
+    lambda db, field, value: coach.edit_memory_fact(db, field, value, Profile),
+    lambda db, field: coach.forget_fact(db, field, Profile), lambda: nutrition_today()))
 app.include_router(reminders.router(connection, Profile))
-app.include_router(workouts.router(connection, require_weighted, coach_context))
+app.include_router(workouts.router(connection, require_weighted, coach_context, memory.revision))
 app.include_router(progression.router(connection, get_profile, get_rm, assess_plan))
 
 @app.post('/api/media')

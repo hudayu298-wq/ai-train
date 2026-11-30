@@ -10,14 +10,15 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 try:
-    from . import ai_planner, coaches, workouts
+    from . import ai_planner, coaches, memory, workouts
 except ImportError:
     import ai_planner
     import coaches
+    import memory
     import workouts
 
 PROMPT = (Path(__file__).parent / 'prompts' / 'fitness_coach.md').read_text(encoding='utf-8')
-PROMPT_VERSION = 'coach-2.2'
+PROMPT_VERSION = 'coach-2.3'
 LABELS = {
     'age': '年龄', 'height_cm': '身高 / cm', 'weight_kg': '体重 / kg',
     'sex': '代谢估算性别', 'goal': '训练目标', 'experience': '训练经验',
@@ -32,6 +33,8 @@ LABELS = {
 }
 CORE = {'age', 'height_cm', 'weight_kg', 'sex', 'goal', 'experience', 'days', 'restrictions'}
 REQUIRED = CORE - {'restrictions'}
+SCHEDULE_FIELDS = {'days', 'training_weekdays', 'session_minutes', 'preferred_time', 'schedule',
+                   'training_preferences', 'dietary_preferences'}
 
 
 class ProfilePatch(BaseModel):
@@ -80,6 +83,7 @@ class ProfileUpdate(BaseModel):
     field: str
     value: Any
     evidence: str = Field(min_length=1, max_length=1000)
+    correction: bool = False
 
 
 class CoachOutput(BaseModel):
@@ -96,12 +100,17 @@ def write(db, kind, key, payload):
     db.write(kind, key, payload)
 
 
-def state(db):
+def facts(db):
     stored = read(db, 'coach_profile', 'local-coach-profile') or {}
     full = read(db, 'profile', 'local-profile') or {}
-    facts = {**stored.get('facts', {}), **{k: v for k, v in full.items() if k in CORE}}
-    missing = sorted(REQUIRED - facts.keys())
-    return {'facts': facts, 'missing_fields': missing, 'labels': LABELS,
+    return {**stored.get('facts', {}), **{k: v for k, v in full.items() if k in CORE}}
+
+
+def state(db):
+    stored = read(db, 'coach_profile', 'local-coach-profile') or {}
+    values = facts(db)
+    missing = sorted(REQUIRED - values.keys())
+    return {'facts': values, 'missing_fields': missing, 'labels': LABELS,
             'complete': not missing, 'updated_at': stored.get('updated_at'),
             'strength_records': db.records('rm'),
             'training_memory': workouts.memory(db)}
@@ -114,12 +123,13 @@ def turns(db, limit=40):
 
 def fingerprint(db):
     data = {'state': state(db), 'turns': turns(db),
-            'persona_settings': read(db, 'coach_reminders', 'local-coach-reminders')}
+            'persona_settings': read(db, 'coach_reminders', 'local-coach-reminders'),
+            'memory_revision': memory.revision(db)}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def apply_profile(db, changes, profile_model, source):
-    current = state(db)['facts']
+    current = facts(db)
     merged = {**current, **changes}
     if 'training_weekdays' in changes:
         merged['days'] = len(changes['training_weekdays'])
@@ -133,7 +143,33 @@ def apply_profile(db, changes, profile_model, source):
     if REQUIRED.issubset(merged):
         full = profile_model.model_validate({k: v for k, v in merged.items() if k in CORE})
         write(db, 'profile', 'local-profile', full.model_dump())
+    origin = source if source.startswith('coach-turn-') else 'coach_profile'
+    memory.changes(db, current, facts(db), LABELS, origin, confirmed=changes)
     return state(db)
+
+
+def forget_fact(db, field, profile_model):
+    before = facts(db)
+    remaining = {key: value for key, value in before.items() if key != field}
+    if field == 'days':
+        remaining.pop('training_weekdays', None)
+    write(db, 'coach_profile', 'local-coach-profile', {'facts': remaining,
+          'updated_at': datetime.now(timezone.utc).isoformat(), 'last_source': 'manual'})
+    if field in CORE:
+        if REQUIRED.issubset(remaining):
+            full = profile_model.model_validate({k: v for k, v in remaining.items() if k in CORE})
+            write(db, 'profile', 'local-profile', full.model_dump())
+        else:
+            db.remove('profile', 'local-profile')
+    memory.changes(db, before, remaining, LABELS, 'coach_profile')
+
+
+def edit_memory_fact(db, field, value, profile_model):
+    try:
+        patch = ProfilePatch.model_validate({field: value})
+    except ValidationError:
+        raise HTTPException(422, '画像记忆值无效') from None
+    return apply_profile(db, patch.model_dump(exclude_unset=True), profile_model, 'manual')['facts']
 
 
 def validate_updates(output, message):
@@ -153,9 +189,16 @@ def validate_updates(output, message):
                 candidates.extend(n / 2 for n in numbers)
             if numbers and not any(abs(n - update.value) < .001 for n in candidates):
                 raise ValueError('numeric value does not match evidence')
+        if (update.field in SCHEDULE_FIELDS
+                and re.search(r'今天|今晚|今早|明天|明晚|这次|本次|这周|本周', update.evidence)
+                and not re.search(r'以后|之后|今后|每次|每周|长期', update.evidence)):
+            continue
         changes[update.field] = validated.model_dump(exclude_unset=True)[update.field]
-        evidence.append({'field': update.field, 'label': LABELS[update.field],
-                         'value': changes[update.field], 'evidence': update.evidence})
+        entry = {'field': update.field, 'label': LABELS[update.field],
+                 'value': changes[update.field], 'evidence': update.evidence}
+        if update.correction and re.search(r'说错|记错|填错|写错|误记', message):
+            entry['correction'] = True
+        evidence.append(entry)
     return changes, evidence
 
 
@@ -171,9 +214,10 @@ async def respond(message, history, profile, context):
         }, ensure_ascii=False)},
     ]
     for turn in history[-12:]:
-        messages.extend([{'role': 'user', 'content': turn['user_message']},
-                         {'role': 'assistant', 'content':
-                          f"[历史教练：{turn.get('coach_name', '先前教练')}]\n{turn['reply']}"}])
+        messages.append({'role': 'user', 'content': turn['user_message']})
+        if turn['reply']:
+            messages.append({'role': 'assistant', 'content':
+                             f"[历史教练：{turn.get('coach_name', '先前教练')}]\n{turn['reply']}"})
     messages.append({'role': 'user', 'content': message})
     return await ai_planner.chat_json(messages, max_tokens=2600)
 
@@ -226,7 +270,7 @@ def router(connection, profile_model, context_provider):
                     raise HTTPException(409, '请求编号已用于其他消息')
                 return {**cached, 'profile': state(db)}
             profile = state(db)
-            history = turns(db)
+            history = memory.recent_window(db, memory.exclusions(db))
             revision = fingerprint(db)
         context = context_provider(request.message)
         coach_id = request.coach_id or context.get('coach_persona', {}).get('id', 'steady')
@@ -251,12 +295,19 @@ def router(connection, profile_model, context_provider):
             if fingerprint(db) != revision:
                 raise HTTPException(409, '对话或画像已在其他页面更新，请重试这条消息')
             if changes:
+                corrections = {entry['field'] for entry in evidence if entry.get('correction')}
+                old = [row for row in memory.facts(db, profile['facts'], LABELS, False)
+                       if row['value']['field'] in corrections
+                       and row['value']['value'] != changes[row['value']['field']]] if corrections else []
                 apply_profile(db, changes, profile_model, key)
+                for row in old:
+                    memory.mark_forgotten(db, row)
             result = {'request_id': request.request_id, 'user_message': request.message,
                       'reply': output.reply, 'profile_changes': evidence, 'model': model,
                       'coach_id': coach_id, 'coach_name': coach_name,
                       'prompt_version': PROMPT_VERSION, 'created_at': datetime.now(timezone.utc).isoformat()}
             write(db, 'coach_turn', key, result)
+            memory.queue_dialogue(db)
             return {**result, 'profile': state(db)}
 
     return api

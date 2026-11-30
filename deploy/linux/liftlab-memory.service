@@ -1,0 +1,17 @@
+[Unit]
+Description=Compact LiftLab coach memory
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=liftlab
+Group=liftlab
+WorkingDirectory=/opt/liftlab/current
+Environment=FIT_DATA_DIR=/var/lib/liftlab
+EnvironmentFile=/etc/liftlab/liftlab.env
+ExecStart=/opt/liftlab/current/.venv/bin/python -m backend.memory_worker
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

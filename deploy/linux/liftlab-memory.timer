@@ -1,0 +1,10 @@
+[Unit]
+Description=Process pending LiftLab memory compression
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+Unit=liftlab-memory.service
+
+[Install]
+WantedBy=timers.target

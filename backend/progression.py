@@ -214,7 +214,7 @@ summary明确说明保持/调整原因；reason逐个解释本次实际表现和
                                 e.update(delta['after'])
                 value['to_plan_id'] = key
                 updated.update(source='progression', version=plan.get('version', 1) + 1,
-                    base_plan_id=plan['id'], generation_id=None, latest_change={'id': event_id, **value},
+                    base_plan_id=plan['id'], generation_id=None, effective_at=value['created_at'], latest_change={'id': event_id, **value},
                     note='AI已依据完成记录更新下一次目标；请查看本次变化，可修改或撤销。')
                 if cycle_advance:
                     week = plan.get('cycle_week', 1)
@@ -246,10 +246,11 @@ summary明确说明保持/调整原因；reason逐个解释本次实际表现和
                 raise HTTPException(409, '计划已继续更新，请通过修改当前计划调整目标')
             previous = db.read('plan', event['from_plan_id'])
             key = str(uuid4())
-            restored = {**previous, 'source': 'user', 'version': current['version'] + 1,
+            undone_at = datetime.now(timezone.utc).isoformat()
+            restored = {**previous, 'source': 'user', 'effective_at': undone_at, 'version': current['version'] + 1,
                 'base_plan_id': current['id'], 'latest_change': None, 'note': '已撤销上一次AI进阶，恢复对应训练目标。'}
             db.write('plan', key, restored)
-            event['undone_by'] = key
+            event.update(undone_by=key, undone_at=undone_at)
             db.write('plan_change', event_id, event)
         return {'plan_id': key, 'undone': True}
 
