@@ -442,9 +442,8 @@ class _ProfileSetupState extends State<ProfileSetup> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text('了解你，安排合适的训练', style: Theme.of(context).textTheme.headlineSmall),
-        const Text('时间安排决定每周训练结构，力量数据帮助选择负荷。对话和每次确认的训练会继续完善这份画像。'),
-        const SizedBox(height: 16),
-        const Text('按分组填写，切换时保留本页输入，最后统一保存。'),
+        const SizedBox(height: 8),
+        const Text('按分组填写，切换时保留本页输入，最后统一保存。对话和每次确认的训练会继续完善这份画像。'),
         const SizedBox(height: 12),
         ModuleSections(
           key: sections,
@@ -452,6 +451,7 @@ class _ProfileSetupState extends State<ProfileSetup> {
           sections: [
             ModuleSection(
               title: '基础资料',
+              icon: Icons.person_outline,
               description: '身体数据、目标与训练经历',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -494,6 +494,7 @@ class _ProfileSetupState extends State<ProfileSetup> {
             ),
             ModuleSection(
               title: '训练安排',
+              icon: Icons.calendar_today_outlined,
               description: '每周训练日、时间、器械与偏好',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -567,11 +568,13 @@ class _ProfileSetupState extends State<ProfileSetup> {
             if (widget.strength != null)
               ModuleSection(
                 title: '力量评估',
+                icon: Icons.fitness_center,
                 description: '胸、背、腿各一项实际表现，生成计划前必填',
                 child: widget.strength!,
               ),
             ModuleSection(
               title: '恢复与限制',
+              icon: Icons.monitor_heart_outlined,
               description: '睡眠、恢复情况与可训练范围',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -601,6 +604,7 @@ class _ProfileSetupState extends State<ProfileSetup> {
             ),
             ModuleSection(
               title: '饮食习惯',
+              icon: Icons.restaurant_outlined,
               description: '偏好、过敏、做饭条件与预算',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -654,7 +658,11 @@ class PlanChangeCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            event['status'] == 'applied' ? '下次训练已更新' : '下次训练评估',
+            event['action'] == 'edit_future_week'
+                ? '第${event['week']}周已更新'
+                : event['status'] == 'applied'
+                ? '下次训练已更新'
+                : '下次训练评估',
             style: Theme.of(context).textTheme.titleLarge,
           ),
           Text('${event['summary']}'),

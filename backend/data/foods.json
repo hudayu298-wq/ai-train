@@ -81,6 +81,14 @@
     "source_id": "168877",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168877",
     "source_url": "https://fdc.nal.usda.gov/food-details/168877/nutrients",
+    "portion_options": [
+      {
+        "id": "83927",
+        "grams": 185.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -102,6 +110,14 @@
     "source_id": "168878",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168878",
     "source_url": "https://fdc.nal.usda.gov/food-details/168878/nutrients",
+    "portion_options": [
+      {
+        "id": "83928",
+        "grams": 158.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -123,6 +139,14 @@
     "source_id": "168875",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168875",
     "source_url": "https://fdc.nal.usda.gov/food-details/168875/nutrients",
+    "portion_options": [
+      {
+        "id": "83925",
+        "grams": 195.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -144,6 +168,14 @@
     "source_id": "169703",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169703",
     "source_url": "https://fdc.nal.usda.gov/food-details/169703/nutrients",
+    "portion_options": [
+      {
+        "id": "85377",
+        "grams": 185.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -165,6 +197,14 @@
     "source_id": "169705",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169705",
     "source_url": "https://fdc.nal.usda.gov/food-details/169705/nutrients",
+    "portion_options": [
+      {
+        "id": "85379",
+        "grams": 156.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -186,6 +226,7 @@
     "source_id": "172688",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 172688",
     "source_url": "https://fdc.nal.usda.gov/food-details/172688/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -207,6 +248,14 @@
     "source_id": "168926",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168926",
     "source_url": "https://fdc.nal.usda.gov/food-details/168926/nutrients",
+    "portion_options": [
+      {
+        "id": "83999",
+        "grams": 160.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -228,6 +277,14 @@
     "source_id": "168484",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168484",
     "source_url": "https://fdc.nal.usda.gov/food-details/168484/nutrients",
+    "portion_options": [
+      {
+        "id": "83173",
+        "grams": 151.0,
+        "label": "1 中份（原来源规格）",
+        "source_measure": "1 medium"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -249,6 +306,14 @@
     "source_id": "170440",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170440",
     "source_url": "https://fdc.nal.usda.gov/food-details/170440/nutrients",
+    "portion_options": [
+      {
+        "id": "86651",
+        "grams": 78.0,
+        "label": "0.5 杯",
+        "source_measure": "0.5 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -270,6 +335,7 @@
     "source_id": "169999",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169999",
     "source_url": "https://fdc.nal.usda.gov/food-details/169999/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -291,6 +357,7 @@
     "source_id": "171477",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171477",
     "source_url": "https://fdc.nal.usda.gov/food-details/171477/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -312,6 +379,7 @@
     "source_id": "171478",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171478",
     "source_url": "https://fdc.nal.usda.gov/food-details/171478/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -333,6 +401,20 @@
     "source_id": "173424",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 173424",
     "source_url": "https://fdc.nal.usda.gov/food-details/173424/nutrients",
+    "portion_options": [
+      {
+        "id": "92499",
+        "grams": 8.5,
+        "label": "1 汤匙",
+        "source_measure": "1 tbsp"
+      },
+      {
+        "id": "92500",
+        "grams": 50.0,
+        "label": "1 大份（原来源规格）",
+        "source_measure": "1 large"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -354,6 +436,7 @@
     "source_id": "171998",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171998",
     "source_url": "https://fdc.nal.usda.gov/food-details/171998/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -375,6 +458,7 @@
     "source_id": "173686",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 173686",
     "source_url": "https://fdc.nal.usda.gov/food-details/173686/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -396,6 +480,7 @@
     "source_id": "171793",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171793",
     "source_url": "https://fdc.nal.usda.gov/food-details/171793/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -417,6 +502,7 @@
     "source_id": "167818",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 167818",
     "source_url": "https://fdc.nal.usda.gov/food-details/167818/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -438,6 +524,20 @@
     "source_id": "172217",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 172217",
     "source_url": "https://fdc.nal.usda.gov/food-details/172217/nutrients",
+    "portion_options": [
+      {
+        "id": "90101",
+        "grams": 244.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      },
+      {
+        "id": "90102",
+        "grams": 15.0,
+        "label": "1 汤匙",
+        "source_measure": "1 tbsp"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -459,6 +559,7 @@
     "source_id": "171284",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171284",
     "source_url": "https://fdc.nal.usda.gov/food-details/171284/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -480,6 +581,7 @@
     "source_id": "170886",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170886",
     "source_url": "https://fdc.nal.usda.gov/food-details/170886/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -501,6 +603,14 @@
     "source_id": "172448",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 172448",
     "source_url": "https://fdc.nal.usda.gov/food-details/172448/nutrients",
+    "portion_options": [
+      {
+        "id": "90638",
+        "grams": 126.0,
+        "label": "0.5 杯",
+        "source_measure": "0.5 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -522,6 +632,7 @@
     "source_id": "172449",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 172449",
     "source_url": "https://fdc.nal.usda.gov/food-details/172449/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -543,6 +654,20 @@
     "source_id": "172421",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 172421",
     "source_url": "https://fdc.nal.usda.gov/food-details/172421/nutrients",
+    "portion_options": [
+      {
+        "id": "90596",
+        "grams": 198.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      },
+      {
+        "id": "90597",
+        "grams": 12.3,
+        "label": "1 汤匙",
+        "source_measure": "1 tbsp"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -564,6 +689,20 @@
     "source_id": "173740",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 173740",
     "source_url": "https://fdc.nal.usda.gov/food-details/173740/nutrients",
+    "portion_options": [
+      {
+        "id": "93205",
+        "grams": 177.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      },
+      {
+        "id": "93206",
+        "grams": 11.0,
+        "label": "1 汤匙",
+        "source_measure": "1 tbsp"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -585,6 +724,7 @@
     "source_id": "170379",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170379",
     "source_url": "https://fdc.nal.usda.gov/food-details/170379/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -606,6 +746,7 @@
     "source_id": "169967",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169967",
     "source_url": "https://fdc.nal.usda.gov/food-details/169967/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -627,6 +768,14 @@
     "source_id": "168462",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168462",
     "source_url": "https://fdc.nal.usda.gov/food-details/168462/nutrients",
+    "portion_options": [
+      {
+        "id": "83132",
+        "grams": 30.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -648,6 +797,14 @@
     "source_id": "170393",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170393",
     "source_url": "https://fdc.nal.usda.gov/food-details/170393/nutrients",
+    "portion_options": [
+      {
+        "id": "86559",
+        "grams": 61.0,
+        "label": "1 中份（原来源规格）",
+        "source_measure": "1 medium"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -669,6 +826,7 @@
     "source_id": "170457",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170457",
     "source_url": "https://fdc.nal.usda.gov/food-details/170457/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -690,6 +848,7 @@
     "source_id": "168409",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168409",
     "source_url": "https://fdc.nal.usda.gov/food-details/168409/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -711,6 +870,7 @@
     "source_id": "173944",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 173944",
     "source_url": "https://fdc.nal.usda.gov/food-details/173944/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -732,6 +892,26 @@
     "source_id": "167793",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 167793",
     "source_url": "https://fdc.nal.usda.gov/food-details/167793/nutrients",
+    "portion_options": [
+      {
+        "id": "81987",
+        "grams": 236.0,
+        "label": "1 大份（原来源规格）",
+        "source_measure": "1 large"
+      },
+      {
+        "id": "81988",
+        "grams": 192.0,
+        "label": "1 中份（原来源规格）",
+        "source_measure": "1 medium"
+      },
+      {
+        "id": "81989",
+        "grams": 158.0,
+        "label": "1 小份（原来源规格）",
+        "source_measure": "1 small"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -753,6 +933,7 @@
     "source_id": "169097",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169097",
     "source_url": "https://fdc.nal.usda.gov/food-details/169097/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -774,6 +955,7 @@
     "source_id": "167762",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 167762",
     "source_url": "https://fdc.nal.usda.gov/food-details/167762/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -795,6 +977,14 @@
     "source_id": "171711",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171711",
     "source_url": "https://fdc.nal.usda.gov/food-details/171711/nutrients",
+    "portion_options": [
+      {
+        "id": "89238",
+        "grams": 148.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -816,6 +1006,7 @@
     "source_id": "171705",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171705",
     "source_url": "https://fdc.nal.usda.gov/food-details/171705/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -837,6 +1028,14 @@
     "source_id": "172430",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 172430",
     "source_url": "https://fdc.nal.usda.gov/food-details/172430/nutrients",
+    "portion_options": [
+      {
+        "id": "90609",
+        "grams": 146.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -858,6 +1057,7 @@
     "source_id": "170187",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170187",
     "source_url": "https://fdc.nal.usda.gov/food-details/170187/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -879,6 +1079,7 @@
     "source_id": "170554",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170554",
     "source_url": "https://fdc.nal.usda.gov/food-details/170554/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   },
@@ -900,6 +1101,429 @@
     "source_id": "171413",
     "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171413",
     "source_url": "https://fdc.nal.usda.gov/food-details/171413/nutrients",
+    "portion_options": [
+      {
+        "id": "88668",
+        "grams": 216.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      },
+      {
+        "id": "88669",
+        "grams": 4.5,
+        "label": "1 茶匙",
+        "source_measure": "1 tsp"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168914",
+    "name": "米粉（水煮熟）",
+    "category": "谷物薯类",
+    "state": "cooked",
+    "aliases": [
+      "Rice noodles, cooked"
+    ],
+    "fat": 0.2,
+    "carbs": 24.01,
+    "kcal": 108.0,
+    "protein": 1.79,
+    "basis_g": 100,
+    "original_name": "Rice noodles, cooked",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168914",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168914",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168914/nutrients",
+    "portion_options": [
+      {
+        "id": "83974",
+        "grams": 176.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169742",
+    "name": "米粉（干）",
+    "category": "谷物薯类",
+    "state": "raw",
+    "aliases": [
+      "Rice noodles, dry"
+    ],
+    "fat": 0.56,
+    "kcal": 364.0,
+    "protein": 5.95,
+    "carbs": 80.18,
+    "basis_g": 100,
+    "original_name": "Rice noodles, dry",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169742",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169742",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169742/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_170686",
+    "name": "荞麦粒（烘烤后煮熟）",
+    "category": "谷物薯类",
+    "state": "cooked",
+    "aliases": [
+      "Buckwheat groats, roasted, cooked"
+    ],
+    "fat": 0.62,
+    "carbs": 19.94,
+    "kcal": 92.0,
+    "protein": 3.38,
+    "basis_g": 100,
+    "original_name": "Buckwheat groats, roasted, cooked",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "170686",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170686",
+    "source_url": "https://fdc.nal.usda.gov/food-details/170686/nutrients",
+    "portion_options": [
+      {
+        "id": "87082",
+        "grams": 168.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168249",
+    "name": "猪里脊（生，仅瘦肉）",
+    "category": "肉蛋鱼",
+    "state": "raw",
+    "aliases": [
+      "Pork, fresh, loin, tenderloin, separable lean only, raw"
+    ],
+    "fat": 2.17,
+    "protein": 20.95,
+    "kcal": 109.0,
+    "carbs": 0.0,
+    "basis_g": 100,
+    "original_name": "Pork, fresh, loin, tenderloin, separable lean only, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168249",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168249",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168249/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168250",
+    "name": "猪里脊（烤熟，仅瘦肉）",
+    "category": "肉蛋鱼",
+    "state": "cooked",
+    "aliases": [
+      "Pork, fresh, loin, tenderloin, separable lean only, cooked, roasted"
+    ],
+    "protein": 26.17,
+    "fat": 3.51,
+    "kcal": 143.0,
+    "carbs": 0.0,
+    "basis_g": 100,
+    "original_name": "Pork, fresh, loin, tenderloin, separable lean only, cooked, roasted",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168250",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168250",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168250/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_175177",
+    "name": "罗非鱼（干热烹调）",
+    "category": "肉蛋鱼",
+    "state": "cooked",
+    "aliases": [
+      "Fish, tilapia, cooked, dry heat"
+    ],
+    "protein": 26.15,
+    "fat": 2.65,
+    "carbs": 0.0,
+    "kcal": 128.0,
+    "basis_g": 100,
+    "original_name": "Fish, tilapia, cooked, dry heat",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "175177",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 175177",
+    "source_url": "https://fdc.nal.usda.gov/food-details/175177/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169283",
+    "name": "毛豆仁（水煮，无盐）",
+    "category": "豆类豆制品",
+    "state": "cooked",
+    "aliases": [
+      "Soybeans, green, cooked, boiled, drained, without salt"
+    ],
+    "fat": 6.4,
+    "carbs": 11.05,
+    "kcal": 141.0,
+    "protein": 12.35,
+    "basis_g": 100,
+    "original_name": "Soybeans, green, cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169283",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169283",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169283/nutrients",
+    "portion_options": [
+      {
+        "id": "84595",
+        "grams": 180.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169957",
+    "name": "绿豆芽（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Mung beans, mature seeds, sprouted, raw"
+    ],
+    "carbs": 5.94,
+    "kcal": 30.0,
+    "protein": 3.04,
+    "fat": 0.18,
+    "basis_g": 100,
+    "original_name": "Mung beans, mature seeds, sprouted, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169957",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169957",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169957/nutrients",
+    "portion_options": [
+      {
+        "id": "85751",
+        "grams": 104.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169979",
+    "name": "大白菜（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Cabbage, chinese (pe-tsai), raw"
+    ],
+    "carbs": 3.23,
+    "protein": 1.2,
+    "fat": 0.2,
+    "kcal": 16.0,
+    "basis_g": 100,
+    "original_name": "Cabbage, chinese (pe-tsai), raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169979",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169979",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169979/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169980",
+    "name": "大白菜（水煮，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Cabbage, chinese (pe-tsai), cooked, boiled, drained, without salt"
+    ],
+    "fat": 0.17,
+    "carbs": 2.41,
+    "kcal": 14.0,
+    "protein": 1.5,
+    "basis_g": 100,
+    "original_name": "Cabbage, chinese (pe-tsai), cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169980",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169980",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169980/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_170390",
+    "name": "小白菜／青菜（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Cabbage, chinese (pak-choi), raw"
+    ],
+    "protein": 1.5,
+    "fat": 0.2,
+    "carbs": 2.18,
+    "kcal": 13.0,
+    "basis_g": 100,
+    "original_name": "Cabbage, chinese (pak-choi), raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "170390",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170390",
+    "source_url": "https://fdc.nal.usda.gov/food-details/170390/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_170391",
+    "name": "小白菜／青菜（水煮，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Cabbage, chinese (pak-choi), cooked, boiled, drained, without salt"
+    ],
+    "carbs": 1.78,
+    "kcal": 12.0,
+    "fat": 0.16,
+    "protein": 1.56,
+    "basis_g": 100,
+    "original_name": "Cabbage, chinese (pak-choi), cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "170391",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170391",
+    "source_url": "https://fdc.nal.usda.gov/food-details/170391/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169242",
+    "name": "香菇（鲜、生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Mushrooms, shiitake, raw"
+    ],
+    "fat": 0.49,
+    "protein": 2.24,
+    "carbs": 6.79,
+    "kcal": 34.0,
+    "basis_g": 100,
+    "original_name": "Mushrooms, shiitake, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169242",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169242",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169242/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168437",
+    "name": "香菇（熟，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Mushrooms, shiitake, cooked, without salt"
+    ],
+    "carbs": 14.39,
+    "kcal": 56.0,
+    "fat": 0.22,
+    "protein": 1.56,
+    "basis_g": 100,
+    "original_name": "Mushrooms, shiitake, cooked, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168437",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168437",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168437/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_170475",
+    "name": "冬瓜（水煮，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Waxgourd, (chinese preserving melon), cooked, boiled, drained, without salt"
+    ],
+    "protein": 0.4,
+    "carbs": 3.04,
+    "kcal": 14.0,
+    "fat": 0.2,
+    "basis_g": 100,
+    "original_name": "Waxgourd, (chinese preserving melon), cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "170475",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170475",
+    "source_url": "https://fdc.nal.usda.gov/food-details/170475/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169392",
+    "name": "芥蓝（熟）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Broccoli, chinese, cooked"
+    ],
+    "carbs": 3.81,
+    "kcal": 22.0,
+    "protein": 1.14,
+    "fat": 0.72,
+    "basis_g": 100,
+    "original_name": "Broccoli, chinese, cooked",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169392",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169392",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169392/nutrients",
+    "portion_options": [
+      {
+        "id": "84781",
+        "grams": 88.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168436",
+    "name": "干香菇（未复水）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Mushrooms, shiitake, dried"
+    ],
+    "carbs": 75.37,
+    "kcal": 296.0,
+    "protein": 9.58,
+    "fat": 0.99,
+    "basis_g": 100,
+    "original_name": "Mushrooms, shiitake, dried",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168436",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168436",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168436/nutrients",
+    "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   }

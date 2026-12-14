@@ -24,6 +24,56 @@ class AuthSession extends ChangeNotifier {
   int _generation = 0;
   bool ready = false;
   String? restoreError;
+  String? get mealKey =>
+      kIsWeb || user?['id'] == null ? null : 'meal.v1.$apiBase.${user!['id']}';
+  Future<void>? _mealQueue;
+  Future<void> storeMeal(String key, String? data) {
+    final task = (_mealQueue ?? Future<void>.value()).then((_) async {
+      if (data == null) {
+        await storage.delete(key: key);
+      } else if (key == mealKey) {
+        await storage.write(key: key, value: data);
+      }
+    });
+    _mealQueue = task.catchError((Object _) {});
+    return task;
+  }
+
+  String? get workoutKey =>
+      user?['id'] == null ? null : 'workout.v2.$apiBase.${user!['id']}';
+  int get sessionGeneration => _generation;
+  String? _webWorkout;
+  Future<void>? _workoutWrites;
+
+  Future<String?> readWorkout(String key, int generation) async {
+    await _workoutWrites;
+    if (key != workoutKey || generation != _generation) {
+      throw Exception('登录状态已变化');
+    }
+    final raw = kIsWeb ? _webWorkout : await storage.read(key: key);
+    if (key != workoutKey || generation != _generation) {
+      throw Exception('登录状态已变化');
+    }
+    return raw;
+  }
+
+  Future<void> storeWorkout(String key, int generation, String? data) {
+    final task = (_workoutWrites ?? Future<void>.value()).then((_) async {
+      if (data != null && (key != workoutKey || generation != _generation)) {
+        throw Exception('登录状态已变化');
+      }
+      if (kIsWeb) {
+        _webWorkout = data;
+      } else if (data == null) {
+        await storage.delete(key: key);
+      } else {
+        await storage.write(key: key, value: data);
+      }
+    });
+    _workoutWrites = task.catchError((Object _) {});
+    return task;
+  }
+
   String get _key => 'liftlab.refresh.v1.$apiBase';
 
   Future<Map<String, dynamic>> publicPost(
@@ -131,8 +181,9 @@ class AuthSession extends ChangeNotifier {
   }
 
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    await ensureAccess();
     final generation = _generation;
+    await ensureAccess();
+    if (generation != _generation) throw Exception('登录状态已变化，请重新操作');
     request.headers['Authorization'] = 'Bearer $_access';
     final response = await client.send(request);
     if (generation != _generation) throw Exception('登录状态已变化，请重新操作');
@@ -170,11 +221,17 @@ class AuthSession extends ChangeNotifier {
   }
 
   Future<void> clear() async {
+    final draft = mealKey;
+    final workout = workoutKey;
     _generation++;
     _access = _refresh = null;
     user = null;
     try {
-      if (!kIsWeb) await storage.delete(key: _key);
+      await Future.wait([
+        if (!kIsWeb) storage.delete(key: _key),
+        if (draft != null) storeMeal(draft, null),
+        if (workout != null) storeWorkout(workout, _generation, null),
+      ]);
     } finally {
       notifyListeners();
     }

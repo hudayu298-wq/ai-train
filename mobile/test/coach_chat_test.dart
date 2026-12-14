@@ -17,13 +17,14 @@ void main() {
     'privacy refresh discards an in-flight reply and reloads history',
     (tester) async {
       final response = Completer<Map<String, dynamic>>();
-      var reads = 0;
+      var reads = 0, sends = 0;
       Future<dynamic> request(String path, String method, Object? body) async {
         if (path == '/coach/status') return {'configured': true};
         if (method == 'GET') {
           reads++;
           return {'turns': <dynamic>[]};
         }
+        sends++;
         return response.future;
       }
 
@@ -39,8 +40,10 @@ void main() {
       await tester.pumpWidget(chat(0));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '待发送内容');
+      await tester.pump();
       await tester.tap(find.byTooltip('发送消息'));
       await tester.pump();
+      expect(sends, 1);
       await tester.pumpWidget(chat(1));
       await tester.pump();
       response.complete({
@@ -256,7 +259,14 @@ void main() {
         await tester.tap(find.byTooltip('Open navigation menu'));
         await tester.pumpAndSettle();
         final healthEntry = find.widgetWithText(ListTile, '健康与恢复');
-        await tester.ensureVisible(healthEntry);
+        await tester.scrollUntilVisible(
+          healthEntry,
+          180,
+          scrollable: find.descendant(
+            of: find.byType(Drawer),
+            matching: find.byType(Scrollable),
+          ),
+        );
         await tester.pumpAndSettle();
         await tester.tap(healthEntry);
         await tester.pumpAndSettle();

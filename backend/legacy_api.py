@@ -10,12 +10,12 @@ from uuid import uuid4
 
 from fastapi.responses import FileResponse
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel, Field, ValidationError, ConfigDict
+from pydantic import BaseModel, Field, ValidationError, ConfigDict, model_validator
 from typing import Literal
 try:
-    from . import memory, training_program, plan_generation
+    from . import memory, training_program, plan_generation, plan_candidates
 except ImportError:
-    import memory, training_program, plan_generation
+    import memory, training_program, plan_generation, plan_candidates
 try:
     from . import ai_planner, library, movement_analysis, coach, reminders, workouts, database, auth, progression, health_data, agent, research
     from .services import research_store, knowledge_store,privacy
@@ -140,6 +140,12 @@ class PlanDay(BaseModel):
     session_goal: str | None = Field(default=None, min_length=1, max_length=240, pattern=r'.*\S.*')
     training_method: Literal['straight_sets', 'five_by_five', 'strength_hypertrophy'] | None = None
     primary_exercise_id: str | None = Field(default=None, min_length=1, max_length=80)
+    execution_groups: list[list[str]] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode='after')
+    def validate_groups(self):
+        training_program.validate_groups(self.execution_groups, {e.exercise_id for e in self.exercises})
+        return self
 
 class CycleWeek(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -162,6 +168,7 @@ class UserPlan(BaseModel):
     base_plan_id: str | None = None
     cycle_weeks: int | None = Field(default=None, ge=periodization.POLICY['min_cycle_weeks'], le=periodization.POLICY['max_cycle_weeks'])
     cycle_schedule: list[CycleWeek] | None = Field(default=None, min_length=periodization.POLICY['min_cycle_weeks'], max_length=periodization.POLICY['max_cycle_weeks'])
+    edited_cycle_week: int | None = Field(default=None, ge=2, le=periodization.POLICY['max_cycle_weeks'], strict=True)
 
 class AIPlan(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -289,10 +296,13 @@ def save_user_plan(plan: UserPlan):
     payload = plan.model_dump()
     requested_cycle_weeks = payload.pop('cycle_weeks')
     requested_schedule = payload.pop('cycle_schedule')
+    edited_week = payload.pop('edited_cycle_week')
     generation_id = payload.pop('generation_id')
     base_plan_id = payload.pop('base_plan_id')
     if generation_id and base_plan_id:
         raise HTTPException(422, '生成草稿确认与当前计划编辑不能同时提交')
+    if edited_week is not None and (not base_plan_id or requested_schedule is None):
+        raise HTTPException(422, '请从当前计划选择一周后提交完整周期')
     validate_plan_exercises(payload)
     if len({d['name'] for d in payload['days']}) != len(payload['days']):
         raise HTTPException(422, '训练日名称不能重复')
@@ -349,12 +359,42 @@ def save_user_plan(plan: UserPlan):
                 raise HTTPException(409, '当前计划已更新，请重新生成')
         if base_plan_id and (not current or current['id'] != base_plan_id):
             raise HTTPException(409, '当前计划已更新，请刷新后修改')
+        if edited_week is not None:
+            if current['cycle_complete'] or not current['cycle_week'] < edited_week <= current['cycle_weeks']:
+                raise HTTPException(422, '仅能编辑尚未执行的未来周')
+            if (requested_cycle_weeks not in (None, current['cycle_weeks']) or
+                    payload['name'] != current['name'] or
+                    periodization.day_signature(payload['days']) != periodization.day_signature(current['days']) or
+                    [w['week'] for w in requested_schedule] != list(range(1, current['cycle_weeks'] + 1))):
+                raise HTTPException(422, '未来周编辑不得改写当前目标、名称或周数')
         if requested_schedule is not None:
             for wi, week in enumerate(requested_schedule):
                 previous_week = next((w for w in optional_source.get('cycle_schedule', []) if w['week'] == week['week']), {})
                 for di, day in enumerate(week['days']):
                     original = next((d for d in previous_week.get('days', []) if d['name'] == day['name']), {})
                     training_program.preserve_day(day, original, plan.cycle_schedule[wi].days[di].model_fields_set)
+        if base_plan_id and requested_schedule is not None:
+            if edited_week is not None:
+                before = current['cycle_schedule']
+                changed = [w['week'] for w, old in zip(requested_schedule, before)
+                           if periodization.schedule_signature([w]) != periodization.schedule_signature([old])]
+                if changed != [edited_week]:
+                    raise HTTPException(422, '请只提交所选未来周的实际修改')
+                week = requested_schedule[edited_week - 1]
+                if week['phase'] != before[edited_week - 1]['phase']:
+                    raise HTTPException(422, '保留该周原有阶段；恢复周不能通过编辑改成加量周')
+                if week['phase'] == 'deload':
+                    earlier = before[edited_week - 1]['days']
+                    if periodization.day_identities(week['days']) != periodization.day_identities(earlier) or any(
+                            new['sets'] > old['sets'] or new['reps'] > old['reps'] or
+                            new['weight_kg'] is not None and (old['weight_kg'] is None or new['weight_kg'] > old['weight_kg'])
+                            for new_day, old_day in zip(week['days'], earlier)
+                            for new, old in zip(new_day['exercises'], old_day['exercises'])):
+                        raise HTTPException(422, '恢复周保留训练日和动作，只能维持或下调组次与负重')
+                requested_schedule = [week if w['week'] == edited_week else w for w in before]
+            elif any(periodization.schedule_signature([w]) != periodization.schedule_signature([current['cycle_schedule'][index]])
+                     for index, w in enumerate(requested_schedule[:current['cycle_week'] - 1])):
+                raise HTTPException(422, '已经执行的历史周不能改写')
         if draft and ((requested_cycle_weeks is not None and requested_cycle_weeks != draft['cycle_weeks']) or
                 requested_schedule is not None and periodization.schedule_signature(requested_schedule[1:]) != periodization.schedule_signature(draft['cycle_schedule'][1:])):
             raise HTTPException(422, '确认草稿不能改写服务端已校验的未来周；请保存后通过计划编辑入口修改')
@@ -363,7 +403,7 @@ def save_user_plan(plan: UserPlan):
             'profile_snapshot', 'rm_snapshot', 'coach_profile_snapshot', 'cycle_weeks', 'weeks', 'risk_warnings',
             'requested_schedule', 'effective_profile', 'knowledge_release_id', 'foundation_revision', 'health_revision', 'effective_until', 'strength_revision', 'load_reference_version', 'split_type', 'training_program_version') if k in metadata_source}
         metadata.update({k: metadata_source[k] for k in ('cycle_schedule', 'cycle_schedule_origin', 'cycle_policy_version',
-            'cycle_started_on', 'week_started_on', 'week_attempt', 'cycle_reviewed_on', 'cycle_complete', 'cycle_baseline_days', 'cycle_blueprint', 'next_cycle', 'previous_cycle_id') if k in metadata_source})
+            'cycle_started_on', 'week_started_on', 'week_attempt', 'cycle_reviewed_on', 'cycle_complete', 'cycle_baseline_days', 'cycle_blueprint', 'next_cycle', 'previous_cycle_id', 'user_edited_weeks') if k in metadata_source})
         if not draft:
             metadata['coach_profile_snapshot'] = coach.state(db)['facts']
         names = {e['id']: e['name'] for e in exercise_entries()}
@@ -386,12 +426,17 @@ def save_user_plan(plan: UserPlan):
         if not base_plan_id:
             saved.update(cycle_started_on=nutrition_today().isoformat(), week_started_on=nutrition_today().isoformat(),
                 week_attempt=1, cycle_complete=False)
+        if edited_week is not None:
+            saved['user_edited_weeks'] = sorted(set(saved.get('user_edited_weeks', [])) | {edited_week})
         if requested_schedule is not None:
             saved['cycle_schedule'] = requested_schedule
         elif saved.get('cycle_schedule'):
             # Old clients submit only days. Preserve the server draft's full cycle.
             identities = lambda days: [(d['name'], [e['exercise_id'] for e in d['exercises']]) for d in days]
-            if any(identities(w['days']) != identities(saved['days']) for w in saved['cycle_schedule']):
+            if (saved.get('user_edited_weeks') and identities(saved['days']) != identities(metadata_source['days'])):
+                # The explicit change is confined to the current week.
+                saved['user_edited_weeks'] = sorted(set(saved['user_edited_weeks']) | {saved['cycle_week']})
+            if not saved.get('user_edited_weeks') and any(identities(w['days']) != identities(saved['days']) for w in saved['cycle_schedule']):
                 if any(periodization.day_signature(w['days']) != periodization.day_signature(metadata_source['days']) for w in saved['cycle_schedule']):
                     raise HTTPException(422, '现有周期包含不同周目标，修改训练日或动作需重新生成周期或明确提交完整周目标供复核')
                 saved['cycle_schedule'] = [{**w, 'days': json.loads(json.dumps(saved['days']))} for w in saved['cycle_schedule']]
@@ -408,6 +453,10 @@ def save_user_plan(plan: UserPlan):
         current_facts = coach.state(db)['facts']
         current_targets = {(d['name'], e['exercise_id']): e for d in saved['days'] for e in d['exercises']}
         for week in saved['cycle_schedule']:
+            if edited_week is not None and week['week'] != edited_week:
+                continue
+            if (saved.get('user_edited_weeks') and requested_schedule is None and week['week'] != saved['cycle_week']):
+                continue
             validate_plan_exercises(week)
             # Full-cycle API submissions lose client provenance at schema parsing.
             # Restore only the matching server target's reference, just as for days.
@@ -426,10 +475,11 @@ def save_user_plan(plan: UserPlan):
                     if not periodization.equipment_allowed(catalog_map[exercise['exercise_id']], current_facts):
                         raise HTTPException(422, '周期动作需要画像未提供的器械，请调整计划')
                     rm = valid_rms.get(exercise['exercise_id'])
-                    current_target = current_targets[(day['name'], exercise['exercise_id'])]
+                    current_target = current_targets.get((day['name'], exercise['exercise_id']), {})
                     if (week['week'] > saved['cycle_week'] and not rm and exercise['weight_kg'] is not None and
-                            (current_target['weight_kg'] is None or exercise['weight_kg'] > current_target['weight_kg'])):
-                        raise HTTPException(422, '未来周加重需要对应动作的有效RM，请先补充或保持重量')
+                            exercise['weight_kg'] != previous.get('weight_kg') and
+                            (current_target.get('weight_kg') is None or exercise['weight_kg'] > current_target['weight_kg'])):
+                        raise HTTPException(422, '未来周新动作或加重需要同动作有效RM。可先保留重量待确认，或维持原目标。')
                     if week['week'] > saved['cycle_week'] and rm and exercise['weight_kg'] is not None and (
                             exercise['reps'] not in RM_FRACTIONS or exercise['weight_kg'] > rm['reference_1rm_kg'] * RM_FRACTIONS[exercise['reps']]):
                         raise HTTPException(422, '未来周目标超过有效RM参考，请调整后确认')
@@ -439,9 +489,19 @@ def save_user_plan(plan: UserPlan):
         if saved.get('training_program_version'):
             try:
                 for week in saved['cycle_schedule']:
-                    training_program.validate({**saved, 'days': week['days']}, {}, recovery=week['phase'] == 'deload')
+                    if edited_week is None or week['week'] == edited_week:
+                        training_program.validate({**saved, 'days': week['days']}, {}, recovery=week['phase'] == 'deload',
+                                                  catalog=catalog_map)
             except ValueError as e:
                 raise HTTPException(422, '训练日目标或训练法需复核：' + str(e)) from None
+        if edited_week is not None:
+            event_id = 'future-week-' + key
+            diff = periodization.week_changes(current['cycle_schedule'][edited_week - 1], saved['cycle_schedule'][edited_week - 1])
+            event = {'status': 'applied', 'action': 'edit_future_week', 'week': edited_week,
+                     'summary': f'第{edited_week}周：{diff}。其他周及已记录训练保留。', 'changes': [],
+                     'from_plan_id': current['id'], 'to_plan_id': key, 'created_at': saved['effective_at']}
+            saved['latest_change'] = {'id': event_id, **event}
+            db.write('plan_change', event_id, event)
         db.write('plan', key, saved)
     return {'id': key, **saved, 'assessment': assess_plan(saved)}
 
@@ -464,8 +524,12 @@ def validate_generated_plan(raw, effective_profile, baselines, available, streng
     stage = 'schema'
     try:
         generated = AIPlan.model_validate(raw).model_dump()
+        if any(d['execution_groups'] for days in [generated['days'], *(w['days'] for w in generated['cycle_schedule'])]
+               for d in days):
+            raise ValueError('交替组须由用户在计划编辑中明确设置')
         stage = 'program'
-        training_program.validate(generated, effective_profile)
+        catalog = {e['id']: e for e in available}
+        training_program.validate(generated, effective_profile, catalog=catalog)
         stage = 'days_and_loads'
         planned_days = effective_profile['days']
         if len(generated['days']) != planned_days or len({d['name'] for d in generated['days']}) != planned_days:
@@ -487,16 +551,22 @@ def validate_generated_plan(raw, effective_profile, baselines, available, streng
         if len(generated['weeks']) != generated['cycle_weeks']:
             raise ValueError('每周说明数量与周期周数不匹配')
         generated = periodization.prepare_generated(generated, effective_profile, baselines,
-            {e['id']: e for e in available}, training_snapshot, regional_strength=strength_snapshot)
+            catalog, training_snapshot, regional_strength=strength_snapshot)
         for week in generated['cycle_schedule']:
-            training_program.validate({**generated, 'days': week['days']}, effective_profile, recovery=week['phase'] == 'deload')
-        strength_profile.add_references(generated, strength_snapshot, baselines)
+            training_program.validate({**generated, 'days': week['days']}, effective_profile,
+                recovery=week['phase'] == 'deload', catalog=catalog)
+        strength_profile.add_references(generated, strength_snapshot, baselines, training_program.strength_regions(catalog))
         return generated
     except (ValidationError, ValueError, KeyError, IndexError, TypeError) as error:
         raise plan_generation.InvalidPlan(stage, error) from None
 
 
-async def generate_plan_for(overrides=None):
+@router.post('/api/plans/generate/filtered')
+async def generate_filtered_plan(filters: plan_candidates.GenerationFilters):
+    return await generate_plan_for(filters=filters)
+
+
+async def generate_plan_for(overrides=None, *, filters=None):
     deadline = time.monotonic() + 100
     profile = get_profile()
     if not profile:
@@ -535,11 +605,14 @@ async def generate_plan_for(overrides=None):
     baselines = {r['exercise_id']: r for r in rm_snapshot if r['confirmed_maximum']
         and r['reference_1rm_kg'] and 0 <= (nutrition_today() - date.fromisoformat(r['measured_on'])).days <= periodization.POLICY['rm_max_age_days']}
     painful = {e['exercise_id'] for e in training_snapshot.get('recent_discomfort', [])}
-    available = [e for e in exercise_entries() if e['type'] == 'weighted' and e.get('source_kind')!='external_catalog'
-        and e['id'] in strength_profile.PLAN_REGIONS and e['id'] not in painful and periodization.equipment_allowed(e, effective_profile)]
+    familiar = {e['exercise_id'] for e in visible_training_model.get('last_28_days', {}).get('by_exercise', [])}
+    available = plan_candidates.candidates(exercise_entries(), effective_profile, painful, familiar, filters=filters)
     if not available:
+        if filters:
+            raise HTTPException(422, '当前筛选没有可用动作，请核对部位、器械和难度限制')
         raise HTTPException(422, '动作库没有可用的负重动作')
-    program_contract = training_program.contract(effective_profile, [e['id'] for e in available])
+    program_contract = training_program.contract(effective_profile, [e['id'] for e in available],
+        catalog={e['id']: e for e in available})
     if not program_contract['splits']:
         raise HTTPException(422, '当前动作与可训练范围无法覆盖所选分化，请调整画像器械或分化偏好')
     schema = AIPlan.model_json_schema()
@@ -550,6 +623,7 @@ async def generate_plan_for(overrides=None):
     schema['required'].append('cycle_blueprint')
     schema['properties']['days'].update(minItems=planned_days, maxItems=planned_days)
     schema['$defs']['PlanDay']['properties']['exercises']['maxItems'] = periodization.POLICY['max_daily_ai_exercises']
+    schema['$defs']['PlanDay']['properties'].pop('execution_groups', None)
     schema['$defs']['PlanDay']['required'] += list(training_program.DAY_FIELDS)
     schema['properties']['split_type']['enum'] = list(program_contract['splits'])
     schema['$defs']['PlanDay']['properties']['focus'] = {'type': 'string', 'enum': list(program_contract['focus_exercise_ids'])}
@@ -561,7 +635,7 @@ async def generate_plan_for(overrides=None):
     schema['$defs']['PlanExercise']['properties']['weight_kg'] = {'type': 'number', 'exclusiveMinimum': 0, 'maximum': 500,
         'description': '具体起始建议重量，不能为null；依据同动作RM、实际表现或胸背腿力量画像估计'}
     schema['x-exercise-catalog'] = [{k: e.get(k) for k in ('id', 'name', 'category', 'equipment', 'weight_basis',
-        'body_regions', 'joint_actions', 'primary_muscles')} for e in available]
+        'body_regions', 'joint_actions', 'primary_muscles', 'source_kind', 'review_status')} for e in available]
     def assert_snapshot_current():
         if get_profile() != profile or get_rm() != rm_snapshot:
             raise HTTPException(409, '生成过程中画像或RM已变化，请重新生成')
@@ -612,6 +686,8 @@ async def generate_plan_for(overrides=None):
     if profile['restrictions'].strip():
         generated['risk_warnings'].append('已记录伤病或训练限制：' + profile['restrictions'] + '。仅作风险提示，不代表已获医疗许可；避开引起不适的动作。')
     assert_snapshot_current()
+    if filters:
+        generated['generation_filters'] = filters.model_dump()
     draft = save('plan_draft', {**generated, 'training_program_version': training_program.VERSION, 'model': model, 'profile_snapshot': profile,
         'coach_profile_snapshot': coach_snapshot, 'memory_revision': memory_revision, 'training_revision': training_revision, 'base_plan_id': base_plan_id,
         'rm_snapshot': rm_snapshot, 'strength_revision': strength_snapshot['revision'], 'load_reference_version': strength_profile.VERSION,

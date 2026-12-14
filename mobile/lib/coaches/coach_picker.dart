@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'coach_persona.dart';
 import 'coach_pet.dart';
 import '../ui_theme.dart';
+import '../ui_components.dart';
 
 class CoachPicker extends StatefulWidget {
   const CoachPicker({
@@ -31,7 +32,7 @@ class _CoachPickerState extends State<CoachPicker> {
         const SizedBox(height: 8),
         const Text('找到合拍的训练搭子。', style: TextStyle(color: AppColors.muted)),
         const SizedBox(height: 16),
-        if (busy) const LinearProgressIndicator(),
+        BusyLine(active: busy),
         if (error != null)
           Text(error!, style: const TextStyle(color: Colors.red)),
         LayoutBuilder(
@@ -41,7 +42,9 @@ class _CoachPickerState extends State<CoachPicker> {
             children: [
               for (final persona in coachPersonas)
                 SizedBox(
-                  width: box.maxWidth < 320
+                  width:
+                      box.maxWidth <
+                          320 * MediaQuery.textScalerOf(context).scale(14) / 14
                       ? box.maxWidth
                       : (box.maxWidth - 12) / 2,
                   child: Card(
@@ -55,7 +58,7 @@ class _CoachPickerState extends State<CoachPicker> {
                       ),
                     ),
                     color: persona.id == widget.selectedId
-                        ? AppColors.selected
+                        ? AppColors.highlight
                         : Colors.white,
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -78,26 +81,33 @@ class _CoachPickerState extends State<CoachPicker> {
                             style: TextStyle(color: persona.accent),
                           ),
                           const SizedBox(height: 10),
-                          FilledButton(
-                            onPressed: busy
-                                ? null
-                                : () async {
-                                    setState(() {
-                                      busy = true;
-                                      error = null;
-                                    });
-                                    try {
-                                      await widget.onSelect(persona);
-                                    } catch (e) {
-                                      if (mounted) setState(() => error = '$e');
-                                    } finally {
-                                      if (mounted) setState(() => busy = false);
-                                    }
-                                  },
-                            child: Text(
-                              persona.id == widget.selectedId
-                                  ? '继续使用${persona.name}'
-                                  : '选择${persona.name}',
+                          PressFeedback(
+                            enabled: !busy,
+                            child: FilledButton(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      setState(() {
+                                        busy = true;
+                                        error = null;
+                                      });
+                                      try {
+                                        await widget.onSelect(persona);
+                                      } catch (e) {
+                                        if (mounted) {
+                                          setState(() => error = '$e');
+                                        }
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => busy = false);
+                                        }
+                                      }
+                                    },
+                              child: Text(
+                                persona.id == widget.selectedId
+                                    ? '继续使用${persona.name}'
+                                    : '选择${persona.name}',
+                              ),
                             ),
                           ),
                           TextButton(

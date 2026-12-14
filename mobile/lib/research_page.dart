@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'profile_setup.dart';
+import 'ui_components.dart';
 
 class ResearchPage extends StatefulWidget {
   const ResearchPage({super.key, required this.request, this.admin = false});
@@ -217,18 +218,22 @@ class _ResearchPageState extends State<ResearchPage> {
       title: const Text('研究与私教改进'),
       actions: [
         IconButton(
+          tooltip: '刷新研究资料',
           onPressed: busy ? null : () => run(() async {}),
           icon: const Icon(Icons.refresh),
         ),
       ],
     ),
     body: ListView(
-      padding: const EdgeInsets.all(16),
+      padding: readingInsets(context),
       children: [
-        if (busy) const LinearProgressIndicator(),
+        BusyLine(active: busy),
         if (message != null) Text(message!),
         section('当前知识版本 · ${knowledge['release_id'] ?? '加载中'}', [
-          const Text('私教检索使用已审核发布的证据。研究结论有适用范围，不能代替个人训练反馈。'),
+          const InfoStrip(
+            '私教检索使用已审核发布的证据。研究结论有适用范围，不能代替个人训练反馈。',
+            icon: Icons.fact_check_outlined,
+          ),
           if ((knowledge['items'] as List? ?? []).isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),

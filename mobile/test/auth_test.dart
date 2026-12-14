@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -123,6 +124,57 @@ void main() {
       expect(calls, 1);
     },
   );
+
+  testWidgets(
+    'retry clears connection errors and switching modes hides passwords',
+    (tester) async {
+      var attempts = 0;
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('无法连接服务'), findsOneWidget);
+          await tester.tap(find.text('重试连接'));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('无法连接服务'), findsNothing);
+          expect(attempts, 2);
+          await tester.tap(find.byTooltip('显示密码'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('创建账号'));
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('显示密码'), findsOneWidget);
+          expect(find.byTooltip('隐藏密码'), findsNothing);
+        },
+        () => MockClient((request) async {
+          expect(request.method, 'GET');
+          expect(request.url.path, '/api/auth/config');
+          if (++attempts == 1) return http.Response('', 503);
+          return http.Response('{"registration_open":true}', 200);
+        }),
+      );
+    },
+  );
+
+  testWidgets('slow configuration permits typing but keeps login disabled', (
+    tester,
+  ) async {
+    final config = Completer<http.Response>();
+    await http.runWithClient(() async {
+      await tester.pumpWidget(const MaterialApp(home: LoginPage()));
+      final email = find.byType(TextField).first;
+      final login = find.widgetWithText(FilledButton, '登录');
+      expect(tester.widget<FilledButton>(login).onPressed, isNull);
+      expect(find.text('重试连接'), findsNothing);
+      await tester.enterText(email, 'demo@example.test');
+      config.complete(http.Response('{"registration_open":true}', 200));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(email).controller!.text,
+        'demo@example.test',
+      );
+      expect(tester.widget<FilledButton>(login).onPressed, isNotNull);
+    }, () => MockClient((_) => config.future));
+  });
 
   testWidgets('login requires policy consent and accepts a server session', (
     tester,

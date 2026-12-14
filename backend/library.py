@@ -9,9 +9,11 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 try:
     from . import exercise_content, exercise_taxonomy, external_exercises, exercise_selection, catalog_content
+    from .services.research_store import require_admin
 except ImportError:
     import exercise_content
     import exercise_taxonomy, external_exercises, exercise_selection, catalog_content
+    from services.research_store import require_admin
 
 class FoodEntry(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
@@ -69,12 +71,27 @@ def initialize(connection):
         for kind in KINDS:
             db.catalog_seed(kind,seed_entries(kind))
 
+
+@lru_cache(maxsize=1)
+def sourced_food_portions():
+    return {entry['id']: entry for entry in seed_entries('foods') if entry.get('portion_options')}
+
+
+def food_with_portions(entry):
+    # Production may already contain immutable seed rows from before portions
+    # were added. Only attach portions when their exact source still matches.
+    source = sourced_food_portions().get(entry['id'])
+    if source and all(source.get(k) == entry.get(k) for k in (
+            'source_kind', 'source_id', 'state', 'kcal', 'protein', 'fat', 'carbs')):
+        return {**entry, 'portion_options': source['portion_options']}
+    return entry
+
 def all_entries(connection, kind, language="zh"):
     with connection() as db:
         entries = db.catalog_read(kind)
         translations = catalog_content.published(db) if kind == 'exercises' else {}
         if kind == 'foods': entries += db.records('external_food')
-    return [catalog_content.decorate(exercise_content.enrich(e), language, translations, catalog_content.fingerprint(e)) for e in entries] if kind == 'exercises' else entries
+    return [catalog_content.decorate(exercise_content.enrich(e), language, translations, catalog_content.fingerprint(e)) for e in entries] if kind == 'exercises' else [food_with_portions(e) for e in entries]
 
 def find_entry(connection, kind, entry_id, language="zh"):
     with connection() as db:
@@ -83,7 +100,7 @@ def find_entry(connection, kind, entry_id, language="zh"):
         if entry is None and kind == 'foods': entry = db.read('external_food', entry_id)
     if not entry:
         return None
-    return catalog_content.decorate(exercise_content.enrich(entry), language, translations, catalog_content.fingerprint(entry)) if kind == 'exercises' else entry
+    return catalog_content.decorate(exercise_content.enrich(entry), language, translations, catalog_content.fingerprint(entry)) if kind == 'exercises' else food_with_portions(entry)
 
 def custom_payload(kind, entry, entry_id=None):
     payload = entry.model_dump(exclude={'id'}, exclude_none=True)
@@ -102,9 +119,17 @@ def router(connection):
     @routes.get('/{kind}')
     def search(kind: Literal['foods', 'exercises'], q: str = Query(default='', max_length=100),
                category: str = '', type: str = '', body_part: str = '', limit: int = Query(default=50, ge=1, le=200),
-               offset: int = Query(default=0, ge=0), language: Literal['zh','en'] = 'zh'):
+               offset: int = Query(default=0, ge=0), language: Literal['zh','en'] = 'zh',
+               needs_review: bool = False):
+        if needs_review:
+            if kind != 'exercises':
+                raise HTTPException(422, '待复核筛选只适用于动作分类')
+            with connection() as db:
+                require_admin(db)
         entries = all_entries(connection, kind, language)
-        if kind == 'exercises':
+        if needs_review:
+            entries = [e for e in entries if (e.get('classification') or {}).get('status') == 'needs_review']
+        elif kind == 'exercises':
             entries = [e for e in entries if exercise_selection.visible(e)]
         def matches_category(e):
             return not category or e['category']==category or e.get('movement_pattern')==category or category in exercise_taxonomy.categories(e)

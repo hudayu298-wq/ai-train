@@ -228,3 +228,12 @@ def test_knowledge_jobs_share_evaluation_budget():
     assert client.post(f'/api/knowledge/bundles/{version}/evaluate',json={}).status_code==200
     assert client.post(f'/api/knowledge/bundles/{version}/evaluate',json={}).status_code==200
     assert client.post(f'/api/knowledge/bundles/{version}/evaluate',json={}).status_code==429
+
+
+def test_scope_checks_only_flag_matching_topics_for_manual_review():
+    from knowledge import scope_checks
+    base = [{'id': 'b', 'title': '训练周期', 'summary': '训练周期安排', 'population': ['甲组']}]
+    paper = {'id': 'p', 'title': '训练周期', 'claim': '周期安排', 'population': '乙组'}
+    assert scope_checks(base, [paper])[0]['reason'] == 'population_needs_review'
+    assert not scope_checks(base, [{**paper, 'population': '甲组'}])
+    assert not scope_checks(base, [{**paper, 'title': '食物', 'claim': '碳水'}])

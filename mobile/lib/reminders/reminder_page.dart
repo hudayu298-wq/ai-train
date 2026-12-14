@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../coach_avatar.dart';
 import 'coach_reminders.dart';
 import 'reminder_settings.dart';
+import '../ui_components.dart';
 
 class ReminderPage extends StatefulWidget {
   const ReminderPage({
@@ -111,7 +112,15 @@ class _ReminderPageState extends State<ReminderPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleLarge),
+          SectionHeading(
+            title,
+            icon: switch (title) {
+              '你的虚拟私教' => Icons.person_outline,
+              '训练提醒' => Icons.fitness_center,
+              '饮食提醒' => Icons.restaurant_outlined,
+              _ => Icons.schedule,
+            },
+          ),
           const SizedBox(height: 12),
           ...children,
         ],
@@ -170,6 +179,7 @@ class _ReminderPageState extends State<ReminderPage> {
               icon: const Icon(Icons.groups_outlined),
               label: const Text('切换教练与性格'),
             ),
+          const SizedBox(height: 16),
           TextField(
             controller: name,
             maxLength: 16,
@@ -192,6 +202,7 @@ class _ReminderPageState extends State<ReminderPage> {
           ),
           Wrap(
             spacing: 8,
+            runSpacing: 6,
             children: [
               for (int day = 1; day <= 7; day++)
                 FilterChip(

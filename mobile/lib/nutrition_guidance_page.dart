@@ -131,8 +131,24 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
 
   Widget nutrients(Map? values) => values == null
       ? const Text('暂无可用目标，请完善资料或查看提示。')
-      : Text(
-          '${values['kcal']} kcal/日\n蛋白质 ${values['protein']} g · 脂肪 ${values['fat']} g · 碳水 ${values['carbs']} g',
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${values['kcal']} kcal/日',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 16,
+              runSpacing: 4,
+              children: [
+                Text('蛋白质 ${values['protein']} g'),
+                Text('脂肪 ${values['fat']} g'),
+                Text('碳水 ${values['carbs']} g'),
+              ],
+            ),
+          ],
         );
 
   bool get suggestionValid {
@@ -156,7 +172,7 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (busy) const LinearProgressIndicator(),
+            BusyLine(active: busy),
             if (message != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -181,6 +197,7 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
               sections: [
                 ModuleSection(
                   title: '个人设置',
+                  icon: Icons.tune,
                   description: '适用情况、营养分配与趋势校准授权',
                   child: panel('个人设置', [
                     const Text('适用人群：健康运动成人，非孕哺期、无进食障碍，且无需肾病等治疗性饮食。'),
@@ -239,6 +256,7 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
                 ),
                 ModuleSection(
                   title: '趋势反馈',
+                  icon: Icons.insights,
                   description: '查看资格、生成建议并明确确认应用',
                   child: panel('趋势反馈', [
                     const Text(
@@ -295,6 +313,7 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
                 ),
                 ModuleSection(
                   title: '计算依据',
+                  icon: Icons.calculate_outlined,
                   description: '公式步骤、规则版本、来源与适用范围',
                   child: panel('计算过程与规则版本', [
                     Text(basis['version']?.toString() ?? ''),

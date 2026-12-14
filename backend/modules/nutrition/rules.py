@@ -162,6 +162,8 @@ def record_meal(db, payload, food, day):
         if existing.get('input') != payload:
             raise HTTPException(409, '请求编号已用于其他饮食记录')
         return {'id': key, **existing}
+    if not food:
+        raise HTTPException(422, '食物不存在')
     value = {**payload, 'input': payload, 'day': day, 'name': food['name'],
         'food_state': food['state'], 'food_source': food['source_label'],
         'nutrients': {k: float((Decimal(str(food[k])) * Decimal(str(payload['grams'])) / 100).quantize(

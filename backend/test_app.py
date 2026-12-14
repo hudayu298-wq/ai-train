@@ -213,7 +213,7 @@ def test_library_search_categories_and_sources():
     assert result['items'][0]['source_id'] == '173944'
     assert result['items'][0]['basis_g'] == 100
     assert result['items'][0]['kcal'] == 89
-    assert client.get('/api/library/foods?limit=1').json()['total'] == 44
+    assert client.get('/api/library/foods?limit=1').json()['total'] == 61
     assert len(client.get('/api/library/foods?limit=1').json()['items']) == 1
     weighted=client.get('/api/library/exercises?type=weighted').json()['total']
     bodyweight=client.get('/api/library/exercises?type=bodyweight').json()['total']
@@ -281,7 +281,9 @@ def test_ai_uses_weighted_catalog_and_rejects_unknown_actions(monkeypatch):
     assert client.post('/api/plans/generate').status_code == 502
 
 def test_joint_classification_and_gif_assets():
-    result=client.get('/api/library/exercises?category=肘关节：屈曲&body_part=手臂').json()
+    response = client.get('/api/library/exercises', params={'category': '肘关节：屈曲', 'body_part': '手臂'})
+    assert response.status_code == 200, response.text[:300]
+    result = response.json()
     assert result['category_dimension']=='joint_movement'
     assert result['total']>3
     assert '肘关节：屈曲' in result['categories']

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 try:
@@ -303,9 +303,10 @@ def router(connection, profile_model, context_provider):
         return {'items': coaches.PERSONAS, 'version': PROMPT_VERSION}
 
     @api.get('/profile')
-    def profile():
+    def profile(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
         with connection() as db:
-            return state(db)
+            return {**state(db), 'privacy_revision': privacy.revision(db)}
 
     @api.patch('/profile')
     def edit_profile(patch: ProfilePatch):
@@ -315,8 +316,10 @@ def router(connection, profile_model, context_provider):
             return apply_profile(db, changes, profile_model, 'manual')
 
     @api.get('/messages')
-    def messages():
+    def messages(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
         with connection() as db:
+            db.lock_user()
             items = turns(db)
             known_runs = {t.get('run_id') for t in items}
             for r in db.records('agent_run', limit=30):

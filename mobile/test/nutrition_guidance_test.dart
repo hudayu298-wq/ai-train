@@ -80,10 +80,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('2522 kcal/日\n蛋白质 112 g · 脂肪 56 g · 碳水 392 g'),
-      findsOneWidget,
-    );
+    for (final value in ['2522 kcal/日', '蛋白质 112 g', '脂肪 56 g', '碳水 392 g']) {
+      expect(find.text(value), findsOneWidget);
+    }
     expect(find.text('来源：公式估算与个人设置'), findsOneWidget);
     await openSection(tester, '趋势反馈');
     expect(find.text('需要连续14个完整饮食日'), findsOneWidget);

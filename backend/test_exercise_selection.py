@@ -44,7 +44,9 @@ def test_custom_entries_remain_visible_without_media_and_archives_stay_hidden():
     assert client.delete('/api/library/exercises/bench').status_code == 200
     module.library.initialize(module.connection)
     assert client.get('/api/library/exercises/bench').status_code == 404
-    assert len(module.library.all_entries(module.connection, 'foods')) == 44
+    foods = json.loads((module.ROOT / 'backend/data/foods.json').read_text(encoding='utf-8'))
+    actual = module.library.all_entries(module.connection, 'foods')
+    assert sorted(row['id'] for row in actual) == sorted(row['id'] for row in foods)
 
 
 def test_default_names_are_chinese_and_source_names_remain_searchable():

@@ -1,5 +1,89 @@
 package com.liftlab.liftlab
 
+import android.content.pm.PackageManager
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private var pending: MethodChannel.Result? = null
+    private var waitingForPermission = false
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "lianban/private_video", PrivateVideoFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lianban/health_connect")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "available" -> result.success(Build.VERSION.SDK_INT >= 34 && HealthConnectReader.available(this))
+                    "read" -> requestHealthRecords(result)
+                    "canRead" -> {
+                        val metrics = call.arguments<List<String>>().orEmpty()
+                        val permissions = mapOf(
+                            "sleep_hours" to "android.permission.health.READ_SLEEP",
+                            "resting_hr_bpm" to "android.permission.health.READ_RESTING_HEART_RATE",
+                            "hrv_rmssd_ms" to "android.permission.health.READ_HEART_RATE_VARIABILITY",
+                        )
+                        result.success(Build.VERSION.SDK_INT >= 34 && metrics.isNotEmpty() && metrics.all {
+                            permissions[it]?.let { permission ->
+                                checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+                            } == true
+                        })
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requestHealthRecords(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 34 || !HealthConnectReader.available(this)) {
+            result.error("unavailable", "此设备没有可用的 Health Connect", null)
+            return
+        }
+        if (pending != null) {
+            result.error("busy", "正在读取设备记录", null)
+            return
+        }
+        pending = result
+        val missing = HealthConnectReader.permissions.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            readHealthRecords()
+        } else {
+            waitingForPermission = true
+            try {
+                requestPermissions(missing.toTypedArray(), HEALTH_REQUEST)
+            } catch (_: RuntimeException) {
+                waitingForPermission = false
+                pending = null
+                result.error("permission_denied", null, null)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == HEALTH_REQUEST && waitingForPermission) {
+            waitingForPermission = false
+            readHealthRecords()
+        }
+    }
+
+    private fun readHealthRecords() {
+        if (Build.VERSION.SDK_INT < 34 || pending == null) return
+        HealthConnectReader.read(this) { records, error ->
+            val result = pending
+            pending = null
+            if (error != null) result?.error(error, null, null)
+            else result?.success(records)
+        }
+    }
+
+    companion object {
+        private const val HEALTH_REQUEST = 17261
+    }
+}

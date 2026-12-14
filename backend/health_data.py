@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select
 
@@ -74,6 +74,13 @@ class Observation(Strict):
 
 class ImportBatch(Strict):
     records: list[Observation] = Field(min_length=1, max_length=100)
+    expected_revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+
+
+class Reconcile(Strict):
+    expected_revision: str = Field(pattern=r'^[0-9a-f]{64}$')
+    confirmed: Literal[True]
+    records: dict[str, str] = Field(min_length=1, max_length=100)
 
 
 class HealthSettings(Strict):
@@ -174,6 +181,11 @@ def revision(db):
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def import_revision(db):
+    scope = [d.owner(), privacy.revision(db), settings(db)]
+    return hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+
+
 def router(connection):
     api = APIRouter(prefix='/api/health-data')
 
@@ -182,7 +194,8 @@ def router(connection):
         with connection() as db:
             return {**settings(db), 'connectors': [
                 {'id': 'manual', 'status': 'available'}, {'id': 'file_import', 'status': 'available'},
-                *[{'id': p, 'status': 'requires_native_or_vendor_integration'} for p in ('health_connect', 'honor_health', 'huawei_health', 'withings')]]}
+                {'id': 'health_connect', 'status': 'android_14_foreground_import'},
+                *[{'id': p, 'status': 'requires_native_or_vendor_integration'} for p in ('honor_health', 'huawei_health', 'withings')]]}
 
     @api.put('/settings')
     def put_settings(body: HealthSettings):
@@ -208,10 +221,51 @@ def router(connection):
         with connection() as db:
             return store(db, body)
 
+    @api.get('/import-state')
+    def import_state(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        with connection() as db:
+            db.lock_user()
+            consent = settings(db)
+            if not consent['storage_enabled']:
+                raise HTTPException(403, '请先授权保存健康测量')
+            table = d.measurements.c
+            # Include sessions starting before the 28-day window but ending inside it.
+            known = db.conn.execute(select(table.external_id, table.source_updated_at).where(
+                table.user_id == d.owner(), table.provider == 'health_connect',
+                table.observed_at >= d.now() - timedelta(days=30)))
+            return {'revision': import_revision(db), 'ai_context_enabled': consent['ai_context_enabled'],
+                    'known': {key: d.aware(stamp).isoformat() for key, stamp in known}}
+
+    @api.post('/reconcile')
+    def reconcile(body: Reconcile):
+        # Absence on a phone is not a deletion signal. Only explicit owner choices,
+        # with the exact local copy and timestamp reviewed, may remove a record.
+        with connection() as db:
+            db.lock_user()
+            if not settings(db)['storage_enabled'] or import_revision(db) != body.expected_revision:
+                raise HTTPException(409, '授权或来源已变化，请重新核对')
+            table = d.measurements.c
+            scope = (table.user_id == d.owner(), table.provider == 'health_connect',
+                     table.id.in_(list(body.records)))
+            found = db.conn.execute(select(table.id, table.source_updated_at).where(*scope))
+            if {key: d.aware(stamp).isoformat() for key, stamp in found} != body.records:
+                raise HTTPException(409, '记录已变化，请重新核对')
+            db.conn.execute(delete(d.measurements).where(*scope))
+            privacy.invalidate(db, reason='health_source_deleted', domains={'health'})
+            db.remove('nutrition_active_target', 'current')
+            return {'deleted': len(body.records)}
+
     @api.post('/import')
     def import_measurements(body: ImportBatch):
         with connection() as db:
-            return {'items': [store(db, item) for item in body.records], 'count': len(body.records)}
+            db.lock_user()
+            if body.expected_revision and body.expected_revision != import_revision(db):
+                raise HTTPException(409, '授权或来源记录已变化，请重新核对后导入')
+            result = {'items': [store(db, item) for item in body.records], 'count': len(body.records)}
+            if body.expected_revision:
+                result['revision'] = import_revision(db)
+            return result
 
     @api.delete('/measurements/{key}')
     def remove_measurement(key: str):

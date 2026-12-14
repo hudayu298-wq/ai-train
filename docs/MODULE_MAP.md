@@ -15,9 +15,11 @@
 | 登录、账号、会话 | `auth.py`、`database.py` | LOGIN_SETUP；`test_auth.py` |
 | 动作/食品库、译文、外部食品 | `library.py`、`catalog_content.py`、`external_foods.py`、`exercise_*.py` | EXERCISE_SELECTION、EXERCISE_CATALOG_IMPORT；`test_external_exercises.py`、`test_exercise_selection.py`、`test_training_extensions.py` |
 | 健康、活动度 | `health_data.py`、`mobility.py` | ANATOMY_MOBILITY、PRIVACY_LIFECYCLE；`test_mobility.py`、`test_agent_health.py` |
+| 身体状态、恢复趋势与设备导入 | `backend/modules/recovery/`、`health_data.py`、`mobile/lib/recovery_assessment.dart` | [身体状态评估](RECOVERY_ASSESSMENT.md)、PRIVACY_LIFECYCLE；`backend/tests/recovery/` 与 Flutter 健康布局 |
 | 知识、论文、检索与评测 | `knowledge.py`、`research.py`、`services/knowledge_*`、`retrieval_*` | KNOWLEDGE_RETRIEVAL_EVALUATION；`test_knowledge.py`、`test_retrieval_pipeline.py`、`test_retrieval_benchmark.py` |
 | 隐私、缓存、数据库 | `services/privacy.py`、`cache.py`、`database.py`、`migrations/` | PRIVACY_LIFECYCLE、REDIS_CACHE、POSTGRES_ACCEPTANCE；对应专项测试 |
 | 上传、动作视觉 | `legacy_api.py`、`movement_analysis.py` | LIVE_EVALUATION；`test_app.py`媒体测试；Flutter `live/` |
+| 线上私教入驻、接单、资料授权、双向聊天、人工建议 | `backend/modules/online_coaching/`、`mobile/lib/online_coaching_page.dart`、`online_coaching_chat.dart` | 模块AGENTS、[线上私教](ONLINE_COACHING.md)、PRIVACY_LIFECYCLE；`backend/tests/online_coaching/`、`mobile/test/online_coaching_test.dart` |
 | 手机UI | `mobile/lib/`，本轮未重排 | 按业务页面定位；TRAINING_EXECUTION、UI_REDESIGN；Flutter对应测试 |
 
 ## 依赖方向

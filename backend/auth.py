@@ -237,7 +237,8 @@ def install_middleware(app, path):
                 request.state.user = user
                 if url.startswith('/api/library') and request.method not in ('GET', 'HEAD') and user['role'] != 'admin':
                     raise HTTPException(403, '仅管理员可维护系统资料库')
-                if request.method == 'POST' and (url in ('/api/plans/generate', '/api/movement/analyze', '/api/coach/messages', '/api/agent/runs')
+                if request.method == 'POST' and (url in ('/api/plans/generate', '/api/plans/generate/filtered',
+                                                        '/api/movement/analyze', '/api/coach/messages', '/api/agent/runs')
                         or url.endswith(('/review', '/progression', '/evaluate', '/optimize', '/resume', '/analyze'))):
                     await run_in_threadpool(rate_limit, path, 'ai:' + user['id'], 6, 60)
                     await run_in_threadpool(rate_limit, path, 'ai-day:' + user['id'], 100, 86400)
@@ -530,7 +531,8 @@ def router(path, data_dir):
         with d.connection(path) as store:
             rows = store.conn.execute(select(d.records_table.c.kind, d.records_table.c.id,
                 d.records_table.c.payload).where(d.records_table.c.user_id == d.owner(),
-                    d.records_table.c.kind.not_in(('cache_meta','privacy_meta','memory_job','memory_head','memory_exclusion','memory_state')))).mappings()
+                    d.records_table.c.kind.not_in(('cache_meta','privacy_meta','memory_job','memory_head','memory_exclusion','memory_state',
+                                                  'memory_vectors','memory_index_settings','coaching_seen')))).mappings()
             return {'exported_at': d.now(), 'records': list(rows),
                 'health_measurements': list(store.conn.execute(select(d.measurements.c.id, d.measurements.c.payload)
                     .where(d.measurements.c.user_id == d.owner())).mappings()),

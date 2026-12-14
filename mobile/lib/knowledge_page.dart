@@ -3,10 +3,12 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
 import 'package:flutter/services.dart';
 
 import 'profile_setup.dart';
 import 'knowledge_format.dart';
+import 'ui_components.dart';
 
 const knowledgeKinds = {
   '': '全部',
@@ -145,10 +147,12 @@ class _KnowledgePageState extends State<KnowledgePage> {
     });
     try {
       await task?.call();
+      final term = query.text.trim();
+      final papers = kind.isEmpty && term.isNotEmpty;
       final values = await Future.wait([
         widget.request('/knowledge', 'GET', null),
         widget.request(
-          '/knowledge/search?q=${Uri.encodeQueryComponent(query.text)}${kind.isEmpty ? '' : '&kind=$kind'}',
+          '/knowledge/search?q=${Uri.encodeQueryComponent(term)}${kind.isEmpty ? '' : '&kind=$kind'}${papers ? '&include_research=true' : ''}',
           'GET',
           null,
         ),
@@ -169,7 +173,12 @@ class _KnowledgePageState extends State<KnowledgePage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) {
+        setState(() {
+          result = {};
+          error = '$e';
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -282,6 +291,104 @@ class _KnowledgePageState extends State<KnowledgePage> {
         {},
       );
     });
+  }
+
+  Widget paperTile(Map section, Map item) => ExpansionTile(
+    key: ValueKey('${section['release_id']}-${item['id']}'),
+    tilePadding: EdgeInsets.zero,
+    title: Text('论文 · ${item['claim']}'),
+    subtitle: Text('${item['title']}'),
+    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final field in const {
+        'population': '研究人群',
+        'intervention': '干预',
+        'comparator': '对照',
+        'outcome': '结果',
+        'limitations': '局限',
+      }.entries)
+        if (item[field.key] != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('${field.value} · ${item[field.key]}'),
+          ),
+      SelectableText('${item['url']}'),
+      const SizedBox(height: 12),
+    ],
+  );
+
+  Widget knowledgeTile(Map i) => Card(
+    margin: const EdgeInsets.only(bottom: 8),
+    child: ListTile(
+      title: Text(
+        '${i['title']}',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      subtitle: Text(
+        '${knowledgeKinds[i['kind']] ?? i['kind']} · ${i['summary']}',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => detail(i['id']),
+    ),
+  );
+
+  Widget scopeCheck(Map entry, Map paper) => ExpansionTile(
+    title: Text("适用人群待核对 · ${entry['title']}"),
+    subtitle: Text("${paper['title']}"),
+    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text('仅按文字相似性配对。人群表述不同或缺失，不能据此判定研究结论冲突。'),
+      Text("基础知识 · ${(entry['population'] as List).join('、')}"),
+      Text("${entry['summary']}"),
+      Text("局限 · ${(entry['limitations'] as List).join('；')}"),
+      const Divider(),
+      Text("研究人群 · ${paper['population'] ?? '未注明'}"),
+      Text("${paper['claim']}"),
+      Text("局限 · ${paper['limitations'] ?? '未注明'}"),
+      SelectableText("${paper['url']}"),
+      TextButton(
+        onPressed: () => detail(entry['id']),
+        child: const Text('查看基础知识来源'),
+      ),
+    ],
+  );
+
+  List<Widget> searchResults() {
+    final section = result['research'] as Map?;
+    final entries = {
+      for (final row in result['items'] as List? ?? []) row['id']: row,
+    };
+    if (section == null) {
+      return [for (final row in entries.values) knowledgeTile(row)];
+    }
+    final papers = {
+      for (final row in section['items'] as List? ?? []) row['id']: row,
+    };
+    final order =
+        result['combined'] as List? ??
+        [
+          for (final id in papers.keys) {'kind': 'paper', 'id': id},
+          for (final id in entries.keys) {'kind': 'foundation', 'id': id},
+        ];
+    return [
+      Text("基础知识 ${entries.length} 条 · 已发布论文证据 ${papers.length} 条"),
+      Text("知识版 ${result['version']} · 研究版 ${section['version']} · 按检索相关度排列"),
+      if (papers.isNotEmpty) const Text('请分别核对研究人群、干预和局限。排序不代表证据等级或结论一致。'),
+      for (final pair in result['scope_checks'] as List? ?? [])
+        if (entries.containsKey(pair['foundation_id']) &&
+            papers.containsKey(pair['paper_id']))
+          scopeCheck(entries[pair['foundation_id']], papers[pair['paper_id']]),
+      for (final ref in order)
+        if (ref['kind'] == 'paper' && papers.containsKey(ref['id']))
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: paperTile(section, papers[ref['id']]),
+            ),
+          )
+        else if (entries.containsKey(ref['id']))
+          knowledgeTile(entries[ref['id']]),
+    ];
   }
 
   Widget retrievalStatus() {
@@ -630,15 +737,16 @@ class _KnowledgePageState extends State<KnowledgePage> {
       title: const Text('健身知识库'),
       actions: [
         IconButton(
+          tooltip: '刷新知识库',
           onPressed: busy ? null : run,
           icon: const Icon(Icons.refresh),
         ),
       ],
     ),
     body: ListView(
-      padding: const EdgeInsets.all(20),
+      padding: readingInsets(context),
       children: [
-        if (busy) const LinearProgressIndicator(),
+        BusyLine(active: busy),
         if (error != null)
           Text(
             error!,
@@ -651,23 +759,21 @@ class _KnowledgePageState extends State<KnowledgePage> {
         Text(
           '${info['version'] ?? ''} · ${(info['counts'] as Map? ?? {}).values.fold<int>(0, (sum, n) => sum + (n as int))}条',
         ),
-        const SizedBox(height: 8),
-        Text('${info['scope'] ?? ''}'),
-        Text(
-          '${info['verification'] ?? ''}',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: query,
-          onSubmitted: (_) => run(),
-          decoration: InputDecoration(
-            labelText: '搜索肌肉、关节或训练问题',
-            suffixIcon: IconButton(
-              onPressed: busy ? null : run,
-              icon: const Icon(Icons.search),
-            ),
+        if (info['scope']?.toString().trim().isNotEmpty == true) ...[
+          const SizedBox(height: 8),
+          Text('${info['scope']}'),
+        ],
+        if (info['verification']?.toString().trim().isNotEmpty == true)
+          Text(
+            '${info['verification']}',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
+        const SizedBox(height: 16),
+        AppSearchField(
+          controller: query,
+          label: kind.isEmpty ? '搜索基础知识和已发布论文' : '搜索当前知识分类',
+          maxLength: 400,
+          onSearch: busy ? null : run,
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -687,16 +793,11 @@ class _KnowledgePageState extends State<KnowledgePage> {
           ],
         ),
         retrievalStatus(),
-        for (final i in result['items'] as List? ?? [])
-          ListTile(
-            title: Text('${i['title']}'),
-            subtitle: Text(
-              '${knowledgeKinds[i['kind']] ?? i['kind']} · ${i['summary']}',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => detail(i['id']),
-          ),
-        if (!busy && (result['items'] as List? ?? []).isEmpty)
+        ...searchResults(),
+        if (!busy &&
+            error == null &&
+            (result['research']?['items'] as List? ?? []).isEmpty &&
+            (result['items'] as List? ?? []).isEmpty)
           const Padding(
             padding: EdgeInsets.all(20),
             child: Text('没有命中资料，请尝试更具体的肌肉或动作名称。'),
@@ -808,7 +909,7 @@ class _KnowledgeDetailState extends State<KnowledgeDetail> {
             ? (v ? '是' : '否')
             : '${related[v] ?? {'sagittal': '矢状面', 'frontal': '额状面', 'transverse': '水平面'}[v] ?? v}';
         return ListView(
-          padding: const EdgeInsets.all(20),
+          padding: readingInsets(context),
           children: [
             Text(
               '${item['title']}',

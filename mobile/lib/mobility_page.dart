@@ -2,9 +2,14 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-import 'profile_setup.dart';
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
 
-/// Manual distance pilot. No camera or uncalibrated joint-angle estimate is used.
+import 'ruler_camera.dart';
+import 'profile_setup.dart';
+import 'ui_components.dart';
+
+/// Only manual ruler readings are stored.
 class MobilityPage extends StatefulWidget {
   const MobilityPage({super.key, required this.request});
   final FitnessRequest request;
@@ -191,7 +196,7 @@ class _MobilityPageState extends State<MobilityPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          SectionHeading(title),
           const SizedBox(height: 12),
           ...children,
         ],
@@ -311,8 +316,9 @@ class _MobilityPageState extends State<MobilityPage> {
         : RefreshIndicator(
             onRefresh: load,
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: readingInsets(context),
               children: [
+                BusyLine(active: busy),
                 if (error != null)
                   Card(
                     child: Padding(
@@ -333,6 +339,23 @@ class _MobilityPageState extends State<MobilityPage> {
                     const Text('记录主动、负重条件下的大脚趾到墙距离，单位cm。出现疼痛立即停止。'),
                     const SizedBox(height: 8),
                     const Text('摄像头测角尚未校准开放；本页不输出角度、诊断或正常/异常结论。'),
+                    if (!kIsWeb &&
+                        [
+                          TargetPlatform.android,
+                          TargetPlatform.iOS,
+                        ].contains(defaultTargetPlatform))
+                      OutlinedButton.icon(
+                        onPressed: busy || pain > 0
+                            ? null
+                            : () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const RulerCamera(),
+                                ),
+                              ),
+                        icon: const Icon(Icons.zoom_in),
+                        label: const Text('相机辅助读尺'),
+                      ),
                     ExpansionTile(
                       tilePadding: EdgeInsets.zero,
                       title: const Text('查看测量引导与来源'),

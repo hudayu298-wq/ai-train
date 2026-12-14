@@ -79,6 +79,12 @@ class _FitnessOnboardingState extends State<FitnessOnboarding> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                StepPosition(
+                  step: planStep ? 2 : 1,
+                  total: 2,
+                  label: planStep ? '计划确认' : '画像填写',
+                ),
+                const SizedBox(height: 12),
                 Text(
                   planStep ? '2 / 2 · 检查周期、训练日与负荷，确认后开始' : '1 / 2 · 画像与力量水平',
                   style: Theme.of(context).textTheme.titleMedium,

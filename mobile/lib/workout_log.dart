@@ -5,7 +5,13 @@ import 'package:flutter/material.dart';
 import 'profile_setup.dart';
 import 'set_runner.dart';
 
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart';
+
+import 'auth/session.dart';
+import 'api_failure.dart';
+import 'request_id.dart';
+
+import 'ui_components.dart';
 
 typedef WorkoutRequest = Future<dynamic> Function(String, String, Object?);
 
@@ -256,7 +262,28 @@ class WorkoutLogPage extends StatefulWidget {
 }
 
 class _WorkoutLogPageState extends State<WorkoutLogPage> {
-  static const draftKey = 'workout-draft-v1';
+  final session = authSession;
+  final draftKey = authSession.workoutKey;
+  final generation = authSession.sessionGeneration;
+  final queued = <Map<String, dynamic>>[];
+  bool rejected = false, unreadable = false;
+  bool get current =>
+      mounted &&
+      identical(session, authSession) &&
+      session.sessionGeneration == generation &&
+      draftKey != null &&
+      draftKey == session.workoutKey;
+  void requireCurrent() {
+    if (!current) throw Exception('登录状态已变化，请重新打开训练');
+  }
+
+  Future<void> writeDraft(String? raw) {
+    requireCurrent();
+    return session.storeWorkout(draftKey!, generation, raw);
+  }
+
+  String? queueOnly(List<Map<String, dynamic>> list) =>
+      list.isEmpty ? null : jsonEncode({'queue': list});
   final duration = TextEditingController(), notes = TextEditingController();
   final entries = <_ExerciseDraft>[];
   late String day;
@@ -291,11 +318,14 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
 
   Future<void> restore() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(draftKey);
+      requireCurrent();
+      final raw = await session.readWorkout(draftKey!, generation);
+      if (!mounted || !current) return;
+      final d = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map;
+      queued.addAll((d['queue'] as List? ?? []).cast<Map<String, dynamic>>());
       // A new live capture must not overwrite an existing unsaved workout.
-      if (raw != null) {
-        final d = jsonDecode(raw) as Map;
+      if (d['day'] != null) {
+        rejected = d['rejected'] == true;
         draftCaptureId = d['live_capture_id'];
         otherCapture =
             widget.liveExerciseId != null &&
@@ -345,7 +375,8 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         );
       }
     } catch (_) {
-      error = '训练草稿读取失败，请重新填写；现有服务器记录不受影响。';
+      unreadable = true;
+      error = '无法读取当前账号的训练草稿。请返回并重新打开，以免覆盖未同步记录。';
     }
     if (mounted) {
       setState(() => loading = false);
@@ -354,13 +385,15 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
   }
 
   Future<void> persist() {
-    if (loading || saved != null) return Future.value();
+    if (loading || unreadable || saved != null) return Future.value();
     final raw = jsonEncode({
       'day': day,
       'duration': duration.text,
       'notes': notes.text,
       'exercises': entries.map((e) => e.draft()).toList(),
       'pending': pending,
+      'queue': queued,
+      'rejected': rejected,
       'live_capture_id': draftCaptureId,
       'plan_id': planId,
       'execution': execution,
@@ -371,10 +404,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       'completion_reason': completionReason,
       'completion_notes': completionNotes.text,
     });
-    persistence = persistence.catchError((_) {}).then((_) async {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(draftKey, raw);
-    });
+    persistence = writeDraft(raw);
     return persistence;
   }
 
@@ -399,6 +429,99 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     super.dispose();
   }
 
+  Future<void> defer() async {
+    if (busy || pending == null || rejected) return;
+    setState(() => busy = true);
+    try {
+      if (queued.length >= 10) throw Exception('请先同步已暂存的训练，最多保留 10 次。');
+      await writeDraft(queueOnly([...queued, pending!]));
+      if (mounted && current) Navigator.of(context).pop(false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> discard(Map<String, dynamic>? item) async {
+    if (busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('移除本机副本？'),
+        content: const Text('尚未同步的组次将无法恢复。此操作不会删除服务器上的记录。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认移除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !current || busy) return;
+    if (item != null) {
+      await syncItem(item, removeOnly: true);
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await writeDraft(queueOnly(queued));
+      if (mounted && current) Navigator.pop(context, false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> syncItem(
+    Map<String, dynamic> item, {
+    bool removeOnly = false,
+  }) async {
+    if (busy || !queued.contains(item)) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      requireCurrent();
+      if (!removeOnly) {
+        final result = await widget.request('/workouts', 'POST', item);
+        if (result is! Map || result['id'] != 'workout-${item['request_id']}') {
+          throw Exception('未收到对应记录的回执');
+        }
+      }
+      if (!mounted || !current) return;
+      final index = queued.indexOf(item);
+      queued.removeAt(index);
+      try {
+        await persist();
+      } catch (_) {
+        queued.insert(index, item);
+        rethrow;
+      }
+      if (mounted && current && !removeOnly) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('训练已同步，可在历史记录查看')));
+        await widget.onSaved();
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> save() async {
     setState(() {
       busy = true;
@@ -419,7 +542,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
           throw Exception('训练用时请填写 1–600 分钟，或留空。');
         }
         pending = {
-          'request_id': 'workout-${DateTime.now().microsecondsSinceEpoch}',
+          'request_id': 'workout-${newRequestId()}',
           'day': day,
           'duration_minutes': mins,
           'notes': notes.text,
@@ -440,21 +563,30 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         };
       }
       await persist();
+      requireCurrent();
       final result = Map<String, dynamic>.from(
         await widget.request('/workouts', 'POST', pending),
       );
+      if (!mounted || !current) return;
       saved = result;
-      await persistence;
-      await (await SharedPreferences.getInstance()).remove(draftKey);
+      await writeDraft(queueOnly(queued));
       if (mounted) setState(() {});
       try {
         await widget.onSaved();
       } catch (_) {
         if (mounted) setState(() => error = '训练已保存，画像页面刷新失败，请返回后刷新。');
       }
-      await review();
-      await evaluateProgression();
+      if (current) await review();
+      if (current) await evaluateProgression();
     } catch (e) {
+      if (current &&
+          pending != null &&
+          saved == null &&
+          e is ApiFailure &&
+          const [404, 409, 422].contains(e.status)) {
+        rejected = true;
+        unawaitedPersist();
+      }
       if (mounted) setState(() => error = e.toString());
     } finally {
       if (mounted) setState(() => busy = false);
@@ -521,6 +653,36 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     return groups.values.toList();
   }
 
+  void loadPlannedExercises(Map target) {
+    final exercises = {
+      for (final item in target['exercises'])
+        item['exercise_id'] as String: item as Map,
+    };
+    final groups = (target['execution_groups'] as List? ?? [])
+        .map((group) => List<String>.from(group))
+        .toList();
+    final groupById = <String, int>{
+      for (var i = 0; i < groups.length; i++)
+        for (final id in groups[i]) id: i + 1,
+    };
+    final included = <String>{};
+    for (final id in exercises.keys) {
+      final group = groupById[id] ?? 0;
+      for (final member in group == 0 ? [id] : groups[group - 1]) {
+        if (!exercises.containsKey(member) || !included.add(member)) continue;
+        entries.add(
+          _ExerciseDraft(
+            member,
+            group: group,
+            savedSets: [
+              for (var i = 0; i < exercises[member]!['sets']; i++) {},
+            ],
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> runSets() async {
     try {
       executionGroups();
@@ -531,6 +693,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         });
         startRequestId ??= 'start-${DateTime.now().microsecondsSinceEpoch}';
         await persist();
+        requireCurrent();
         execution = Map<String, dynamic>.from(
           await widget.request('/workouts/start', 'POST', {
             'plan_id': planId,
@@ -542,17 +705,46 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         await persist();
       }
     } catch (e) {
-      if (mounted) {
+      if (!mounted || !current) return;
+      final offline =
+          execution == null &&
+          planDay != null &&
+          (e is! ApiFailure || e.status >= 500);
+      final detach =
+          offline &&
+          await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('改为离线训练？'),
+                  content: const Text(
+                    '暂时无法冻结计划目标。保留动作和实际组次，解除本次计划关联，不计为计划日完成。',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('返回'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('离线训练'),
+                    ),
+                  ],
+                ),
+              ) ==
+              true;
+      if (!mounted || !current) return;
+      if (!detach) {
         setState(() {
           busy = false;
           error = '$e';
         });
+        return;
       }
-      return;
+      planDay = planId = startRequestId = null;
+      completedPlanDay = false;
+      unawaitedPersist();
     }
-    if (!mounted) {
-      return;
-    }
+    if (!mounted || !current) return;
     setState(() => busy = false);
     final steps = <Map<String, dynamic>>[];
     final destinations = <_SetDraft>[];
@@ -645,19 +837,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                     if (entries.isEmpty) {
                       final target = (widget.currentPlan!['days'] as List)
                           .firstWhere((d) => d['name'] == value);
-                      for (final e in target['exercises']) {
-                        entries.add(
-                          _ExerciseDraft(
-                            e['exercise_id'],
-                            savedSets: [
-                              for (int i = 0; i < e['sets']; i++)
-                                {
-                                  // Targets are displayed separately; actual values need confirmation.
-                                },
-                            ],
-                          ),
-                        );
-                      }
+                      loadPlannedExercises(target);
                     }
                   });
                   changed();
@@ -748,15 +928,47 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     }
     return Scaffold(
       appBar: AppBar(title: Text(saved == null ? '记录本次训练' : '训练复盘')),
-      body: loading
+      body: unreadable
+          ? Center(child: Text(error!))
+          : loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(18),
+              padding: readingInsets(context),
               children: [
                 if (error != null)
                   Text(error!, style: const TextStyle(color: Colors.red)),
+                if (queued.isNotEmpty && saved == null) ...[
+                  const SectionHeading(
+                    '待同步训练',
+                    icon: Icons.cloud_upload_outlined,
+                  ),
+                  const Text('仅同步已确认的记录。同步后可从历史记录发起 AI 复盘。'),
+                  for (final item in queued)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        "${item['day']} · ${(item['exercises'] as List).length} 个动作",
+                      ),
+                      trailing: Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: busy ? null : () => syncItem(item),
+                            child: const Text('同步'),
+                          ),
+                          IconButton(
+                            tooltip: '移除本机副本',
+                            onPressed: busy ? null : () => discard(item),
+                            icon: const Icon(Icons.delete_outline),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
                 if (saved != null) ...[
-                  const Text('训练已沉淀到用户画像，后续对话和 AI 计划会参考。'),
+                  const InfoStrip(
+                    '训练已沉淀到用户画像，后续对话和 AI 计划会参考。',
+                    icon: Icons.task_alt,
+                  ),
                   const SizedBox(height: 16),
                   WorkoutReview(record: saved!),
                   if (progression != null) PlanChangeCard(event: progression!),
@@ -781,11 +993,30 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                   ),
                 ] else ...[
                   const Text('记录实际完成的每一组。保存后生成复盘，并成为私教了解你的训练档案。'),
-                  if (restored) const Text('已恢复本机未完成草稿。'),
+                  if (restored)
+                    const InfoStrip('已恢复本机未完成草稿。', icon: Icons.restore),
                   if (otherCapture)
                     const Text('已有未完成训练草稿。本次实时计次尚未并入，请先保存草稿，再记录本次。'),
                   if (pending != null && !busy)
-                    const Text('上次提交结果待确认，已锁定记录。重试会使用同一编号，避免重复保存。'),
+                    Column(
+                      children: [
+                        Text(
+                          rejected
+                              ? '服务器未接受这条记录，请核对历史记录和计划关联。'
+                              : '上次提交结果待确认，已锁定记录。重试会使用同一编号，避免重复保存。',
+                        ),
+                        if (!rejected)
+                          TextButton(
+                            onPressed: defer,
+                            child: const Text('加入待同步列表并退出'),
+                          ),
+                        if (rejected)
+                          TextButton(
+                            onPressed: () => discard(null),
+                            child: const Text('移除本机副本'),
+                          ),
+                      ],
+                    ),
                   TextButton.icon(
                     icon: const Icon(Icons.calendar_today_outlined),
                     label: Text('训练日期 $day'),
@@ -813,11 +1044,15 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                           },
                   ),
                   planLink(),
+                  const SizedBox(height: 8),
                   OutlinedButton.icon(
                     onPressed: locked || entries.isEmpty ? null : runSets,
                     icon: const Icon(Icons.play_arrow),
                     label: const Text('开始逐组训练与休息计时'),
                   ),
+                  const SizedBox(height: 16),
+                  const SectionHeading('实际完成情况', icon: Icons.edit_note),
+                  const SizedBox(height: 8),
                   input('本次训练用时 / 分钟（可留空）', duration),
                   DropdownButtonFormField<String>(
                     initialValue: completionReason,
@@ -925,7 +1160,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                                   value: 0,
                                   child: Text('普通组，逐动作执行'),
                                 ),
-                                for (var g = 1; g <= 5; g++)
+                                for (var g = 1; g <= 10; g++)
                                   DropdownMenuItem(
                                     value: g,
                                     child: Text('交替组 $g（同组2–4个动作轮流）'),
@@ -1105,7 +1340,11 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                           : '重试保存本次训练',
                     ),
                   ),
-                  const Text('草稿保存在本机；正式记录和 AI 复盘需要连接服务器。未配置模型时仍可保存并查看基础复盘。'),
+                  Text(
+                    kIsWeb
+                        ? '网页仅在本次登录内暂存，刷新会丢失未同步训练。'
+                        : '草稿和待同步训练保存在本机，退出登录后清除。正式记录和 AI 复盘需要连接服务器。',
+                  ),
                 ],
               ],
             ),

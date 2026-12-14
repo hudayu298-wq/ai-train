@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'profile_setup.dart';
+import 'ui_components.dart';
 
 class TrainingToolsPage extends StatefulWidget {
   const TrainingToolsPage({
@@ -85,24 +86,39 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
       1,
       (a, r) => r['working_sets'] > a ? r['working_sets'] : a,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.titleLarge),
-        for (final row in rows)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${row[label] == 'unlinked' ? '未关联计划' : row[label]} · ${row['working_sets']}工作组',
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SectionHeading(title, icon: Icons.bar_chart),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('当前范围内暂无记录。'),
+              ),
+            for (final row in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '${row[label] == 'unlinked' ? '未关联计划' : row[label]} · ${row['working_sets']}工作组',
+                    ),
+                    const SizedBox(height: 6),
+                    LinearProgressIndicator(
+                      value: row['working_sets'] / max,
+                      minHeight: 6,
+                      semanticsLabel: "$title，${row['working_sets']} 工作组",
+                    ),
+                  ],
                 ),
-                LinearProgressIndicator(value: row['working_sets'] / max),
-              ],
-            ),
-          ),
-      ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -124,11 +140,14 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
               },
       ),
       if (trends != null) ...[
-        Text('${trends!['from']} 至 ${trends!['through']}'),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Text('${trends!['from']} 至 ${trends!['through']}'),
+        ),
         bars('每周记录趋势', trends!['weeks'], 'key'),
         bars('按训练周期', trends!['cycles'], 'key'),
         bars('主要肌群归属', trends!['muscles'], 'name'),
-        Text(trends!['note']),
+        InfoStrip(trends!['note']),
       ],
     ],
   );
@@ -316,12 +335,24 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
       const Text(
         'Open Food Facts 包装食品查询。只接入明确每100克、营养字段完整的数据；查询不代表已进食。社区数据需要对照包装核实。来源数据遵循ODbL / DbCL，未导入商品图片。',
       ),
-      field('商品条码（8–14位数字）', barcode),
+      TextField(
+        controller: barcode,
+        enabled: !busy,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(labelText: '商品条码（8–14位数字）'),
+        onChanged: (_) => setState(() {
+          candidate = null;
+          message = null;
+        }),
+      ),
       FilledButton(
         onPressed: busy
             ? null
             : () => run(() async {
                 candidate = null;
+                if (!RegExp(r'^[0-9]{8,14}$').hasMatch(barcode.text.trim())) {
+                  throw Exception('请填写 8 至 14 位商品条码数字');
+                }
                 candidate = Map<String, dynamic>.from(
                   await api('/external-foods/${barcode.text.trim()}'),
                 );
@@ -345,8 +376,9 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
                   final result = await api(
                     '/external-foods/${candidate!['food']['barcode']}/confirm',
                     'POST',
-                    {'confirmed': true},
+                    {'confirmed': true, 'fetched_at': candidate!['fetched_at']},
                   );
+                  candidate = null;
                   message = result['message'];
                 }),
           child: const Text('核对包装后保存到本人食物库'),
@@ -358,7 +390,7 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('训练工具与资料')),
     body: ListView(
-      padding: const EdgeInsets.all(20),
+      padding: readingInsets(context),
       children: [
         Wrap(
           spacing: 8,
@@ -376,7 +408,7 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
               ),
           ],
         ),
-        if (busy) const LinearProgressIndicator(),
+        BusyLine(active: busy),
         if (message != null) Text(message!),
         const SizedBox(height: 16),
         if (tab == 0) trendBody(),

@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
 import 'package:flutter/services.dart';
 
 import 'session.dart';
 import 'wechat_login.dart';
+import '../ui_components.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({super.key});
@@ -83,21 +85,21 @@ class _AccountPageState extends State<AccountPage> {
   Widget build(BuildContext _) => Scaffold(
     appBar: AppBar(title: const Text('账号与安全')),
     body: ListView(
-      padding: const EdgeInsets.all(20),
+      padding: readingInsets(context, maxWidth: 680),
       children: [
         Text(
           authSession.user?['display_name'] ?? '我的账号',
           style: Theme.of(context).textTheme.titleLarge,
         ),
         Text(authSession.user?['email'] ?? '微信账号'),
-        if (busy) const LinearProgressIndicator(),
+        BusyLine(active: busy),
         if (message != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(message!),
           ),
         const SizedBox(height: 20),
-        const Text('登录设备'),
+        const SectionHeading('登录设备', icon: Icons.devices_outlined),
         for (final device in devices)
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -124,7 +126,7 @@ class _AccountPageState extends State<AccountPage> {
             ),
           ),
         const Divider(height: 32),
-        const Text('绑定或更换邮箱'),
+        const SectionHeading('绑定或更换邮箱', icon: Icons.mail_outline),
         const SizedBox(height: 12),
         TextField(
           controller: email,

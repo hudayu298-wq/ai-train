@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'coaching_engine.dart';
 import 'motion_evidence_panel.dart';
 import 'motion_replay.dart';
+import '../ui_components.dart';
 
 class MotionReplayPage extends StatefulWidget {
   const MotionReplayPage({super.key, required this.exerciseId});
@@ -21,8 +22,102 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
   bool independentA = false, independentB = false, judgeA = true, judgeB = true;
   Map<String, dynamic>? report;
   String? error;
+  Map<String, dynamic>? baseline;
+  String? comparison;
+  bool sameSetup = false;
+
+  Map<String, dynamic> snapshot(Map source, Map result) {
+    if (source['source'] == 'synthetic_demo' ||
+        source['camera_view'] != 'side' ||
+        source['capture_truncated'] == true ||
+        result['version_matches'] != true ||
+        source['exercise_id'] != widget.exerciseId) {
+      throw const FormatException('仅比较当前动作、同规则、未截断的本人侧面轨迹');
+    }
+    final cycles = (result['evidence'] as List)
+        .where((e) => e['kind'] == 'cycle')
+        .toList();
+    if (cycles.isEmpty || cycles.length != result['detected_cycles']) {
+      throw const FormatException('没有完整保留的检测周期');
+    }
+    double median(List<double> values) {
+      values.sort();
+      final i = values.length ~/ 2;
+      return values.length.isOdd ? values[i] : (values[i - 1] + values[i]) / 2;
+    }
+
+    return {
+      'identity': jsonEncode([
+        source['subject_id'],
+        source['exercise_id'],
+        source['estimator'],
+        source['rule_version'],
+        source['engine_source_sha256'],
+      ]),
+      'count': cycles.length,
+      'shortFraction':
+          100 *
+          cycles
+              .where((e) => e['timestamp_ms'] - e['started_ms'] < 1200)
+              .length /
+          cycles.length,
+      'return': median([
+        for (final e in cycles) (e['timestamp_ms'] - e['bottom_ms']) / 1000,
+      ]),
+      'time': median([
+        for (final e in cycles) (e['timestamp_ms'] - e['started_ms']) / 1000,
+      ]),
+      'span': median([
+        for (final e in cycles)
+          (e['max_angle_2d'] - e['min_angle_2d'] as num).toDouble(),
+      ]),
+      'visible': 100 * (result['observable_frame_fraction'] as num),
+    };
+  }
+
+  void compare() {
+    try {
+      final current = snapshot(MotionReplay.parse(input.text).data, report!);
+      final prior = baseline;
+      if (prior == null) {
+        setState(() {
+          baseline = current;
+          comparison = null;
+          sameSetup = false;
+          error = null;
+        });
+        return;
+      }
+      if (prior['identity'] != current['identity'] || !sameSetup) {
+        throw const FormatException('请确保人员、动作、模型、规则和拍摄条件一致');
+      }
+      String line(String label, String field, String unit) =>
+          '$label  ${prior[field].toStringAsFixed(1)} → ${current[field].toStringAsFixed(1)} $unit';
+      setState(() {
+        error = null;
+        comparison = [
+          '基准 → 本次',
+          '检测周期  ${prior['count']} → ${current['count']}',
+          line('周期中位数', 'time', '秒'),
+          line('返回段中位数', 'return', '秒'),
+          line('短于 1.2 秒的周期占比', 'shortFraction', '%'),
+          line('画面角度跨度中位数', 'span', '°'),
+          line('可观察帧', 'visible', '%'),
+          '仅描述两段画面的差异，不判断进步或动作质量。',
+        ].join('\n');
+      });
+    } catch (e) {
+      setState(() {
+        comparison = null;
+        error = '$e';
+      });
+    }
+  }
+
   void invalidateReport(String _) => setState(() {
     report = null;
+    comparison = null;
+    sameSetup = false;
     error = null;
   });
   void resetAnnotations() {
@@ -81,12 +176,16 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
       final result = MotionReplay.parse(jsonEncode(data)).evaluate();
       setState(() {
         report = result;
+        comparison = null;
+        sameSetup = false;
         error = null;
       });
     } catch (e) {
       setState(() {
         error = '未完成回放：$e';
         report = null;
+        comparison = null;
+        sameSetup = false;
       });
     }
   }
@@ -108,6 +207,8 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
       setState(() {
         input.text = text;
         report = null;
+        comparison = null;
+        sameSetup = false;
         error = null;
         resetAnnotations();
       });
@@ -143,9 +244,12 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('伴练证据回放与标注')),
     body: ListView(
-      padding: const EdgeInsets.all(18),
+      padding: readingInsets(context),
       children: [
-        const Text('本页在本机回放关键点JSON，不上传或读取录像，不写训练记录。演示仅验证流程，不能证明真实识别准确率。'),
+        const InfoStrip(
+          '本页在本机回放关键点JSON，不上传或读取录像，不写训练记录。演示仅验证流程，不能证明真实识别准确率。',
+          icon: Icons.phonelink_lock,
+        ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 12,
@@ -155,6 +259,8 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
                 setState(() {
                   input.text = jsonEncode(demoMotionTrace(widget.exerciseId));
                   report = null;
+                  comparison = null;
+                  sameSetup = false;
                   error = null;
                   resetAnnotations();
                 });
@@ -168,11 +274,14 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
             ),
           ],
         ),
+        const SizedBox(height: 16),
         TextField(
           controller: input,
           maxLines: 5,
           onChanged: (_) => setState(() {
             report = null;
+            comparison = null;
+            sameSetup = false;
             error = null;
             resetAnnotations();
           }),
@@ -265,6 +374,31 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
             )
           else
             const Text('未生成准确率结论：需真实录像引用、同版本侧面轨迹及两份可判断且一致的独立标注。'),
+          if (report!['source'] != 'synthetic_demo') ...[
+            if (baseline != null)
+              CheckboxListTile(
+                title: const Text('两段为本人同一变式、负重、侧面机位与拍摄比例'),
+                value: sameSetup,
+                onChanged: (v) => setState(() {
+                  sameSetup = v == true;
+                  comparison = null;
+                }),
+              ),
+            OutlinedButton(
+              onPressed: baseline == null || sameSetup ? compare : null,
+              child: Text(baseline == null ? '设为本页基准，再导入另一段轨迹' : '与本页基准对比'),
+            ),
+            if (comparison != null) Text(comparison!),
+            if (baseline != null)
+              TextButton(
+                onPressed: () => setState(() {
+                  baseline = null;
+                  comparison = null;
+                  sameSetup = false;
+                }),
+                child: const Text('清除基准'),
+              ),
+          ],
           Text('不可用帧原因：${report!['unavailable_frames_by_reason']}'),
           Text(
             '规则 ${report!['rule_version']} · 轨迹规则 ${report!['recorded_rule_version']}',

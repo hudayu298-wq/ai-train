@@ -1,10 +1,62 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'api_failure.dart';
+
+import 'package:http/http.dart' as http;
+
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'profile_setup.dart';
+import 'recovery_assessment.dart';
 import 'ui_components.dart';
+
+Future<String> syncHealthBatch({
+  required FitnessRequest request,
+  required List<Map> records,
+  required String revision,
+  required Future<bool> Function() allowed,
+}) async {
+  // A lost response may mean a committed write. Reconcile before one retry.
+  for (var attempt = 0; attempt < 2; attempt++) {
+    if (!await allowed()) throw Exception('读取权限或页面状态已变化，请重新核对');
+    try {
+      final response = await request('/health-data/import', 'POST', {
+        'records': records,
+        'expected_revision': revision,
+      });
+      return response['revision'] as String;
+    } catch (e) {
+      final transient =
+          e is TimeoutException ||
+          e is http.ClientException ||
+          (e is ApiFailure && [502, 503, 504].contains(e.status));
+      if (attempt > 0 || !transient) rethrow;
+      if (!await allowed()) throw Exception('权限变化，已停止重试');
+      final state = await request('/health-data/import-state', 'GET', null);
+      if (state['revision'] != revision) throw Exception('来源或授权已变化，请重新导入核对');
+      final known = state['known'] as Map;
+      final remaining = <Map>[];
+      for (final row in records) {
+        final saved = known[row['external_id']];
+        if (saved == null ||
+            DateTime.parse(saved)
+                .isBefore(DateTime.parse(row['source_updated_at']))) {
+          remaining.add(row);
+        } else if (!DateTime.parse(saved)
+            .isAtSameMomentAs(DateTime.parse(row['source_updated_at']))) {
+          throw Exception('检测到更新版本，已停止重试');
+        }
+      }
+      if (remaining.isEmpty) return revision;
+      records = remaining;
+    }
+  }
+  throw StateError('导入未完成');
+}
 
 const healthMetrics = {
   'weight_kg': ('体重', 'kg'),
@@ -26,6 +78,7 @@ class HealthDataPage extends StatefulWidget {
 }
 
 class _HealthDataPageState extends State<HealthDataPage> {
+  static const _healthConnect = MethodChannel('lianban/health_connect');
   Map settings = {}, summary = {};
   List records = [];
   bool busy = true;
@@ -177,6 +230,260 @@ class _HealthDataPageState extends State<HealthDataPage> {
     );
   }
 
+  Future<void> reconcileDevice() async {
+    final state =
+        await widget.request('/health-data/import-state', 'GET', null) as Map;
+    if (!mounted) return;
+    final saved =
+        (await widget.request(
+              '/health-data/measurements',
+              'GET',
+              null,
+            ))['items']
+            as List;
+    if (!mounted) return;
+    final device = await _healthConnect.invokeListMethod<Object?>('read') ?? [];
+    if (!mounted) return;
+    final ids = device.cast<Map>().map((e) => e['external_id']).toSet();
+    final metrics = device
+        .cast<Map>()
+        .map((e) => e['metric'] as String)
+        .toSet();
+    final known = state['known'] as Map;
+    final missing = saved.cast<Map>().where((r) {
+      if (r['provider'] != 'health_connect' ||
+          !metrics.contains(r['metric']) ||
+          ids.contains(r['external_id'])) {
+        return false;
+      }
+      final observed = DateTime.tryParse('${r['observed_at']}');
+      final updated = DateTime.tryParse('${r['source_updated_at']}');
+      final stamp = DateTime.tryParse('${known[r['external_id']]}');
+      return observed != null &&
+          observed.isAfter(DateTime.now().subtract(const Duration(days: 27))) &&
+          stamp != null &&
+          updated != null &&
+          stamp.isAtSameMomentAs(updated);
+    }).toList();
+    if (missing.isEmpty) {
+      setState(
+        () => message = metrics.isEmpty
+            ? '未读到设备记录，无法比较。'
+            : '在本次可比的指标中没有发现缺少来源的副本。',
+      );
+      return;
+    }
+    final selected = <String, String>{};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, change) => AlertDialog(
+          title: const Text('核对设备来源'),
+          content: SizedBox(
+            width: 420,
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: missing.length + 1,
+              itemBuilder: (_, i) {
+                if (i == 0) {
+                  return const Text(
+                    '近 27 天本机未找到下列记录。换机、同步延迟或权限变化也可能造成缺失。请只选择确认要从练伴删除的副本，最多 100 条。删除会清除依赖这些记录的建议及相关聊天。',
+                  );
+                }
+                final row = missing[i - 1];
+                final key = row['id'] as String;
+                return CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    "${healthMetrics[row['metric']]?.$1} · ${row['value']} ${row['unit']}",
+                  ),
+                  subtitle: Text(
+                    "${row['observed_at']} · ${row['source_app']}",
+                  ),
+                  value: selected.containsKey(key),
+                  onChanged:
+                      selected.length >= 100 && !selected.containsKey(key)
+                      ? null
+                      : (v) => change(() {
+                          if (v == true) {
+                            selected[key] = known[row['external_id']];
+                          } else {
+                            selected.remove(key);
+                          }
+                        }),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('保留全部'),
+            ),
+            FilledButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: Text('确认删除 ${selected.length} 条'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || ok != true) return;
+    if (await _healthConnect.invokeMethod<bool>('canRead', metrics.toList()) !=
+        true) {
+      throw Exception('设备权限已变化，未删除');
+    }
+    if (!mounted) return;
+    await widget.request('/health-data/reconcile', 'POST', {
+      'expected_revision': state['revision'],
+      'confirmed': true,
+      'records': selected,
+    });
+    if (mounted) {
+      setState(() => message = '已删除 ${selected.length} 条练伴副本，设备原记录未改动。');
+    }
+  }
+
+  Future<void> importHealthConnect() async {
+    final state =
+        await widget.request('/health-data/import-state', 'GET', null) as Map;
+    if (!mounted) return;
+    var revision = state['revision'] as String;
+    final known = state['known'] as Map;
+    final List<Object?> records;
+    try {
+      if (await _healthConnect.invokeMethod<bool>('available') != true) {
+        throw Exception('需要支持 Health Connect 的 Android 14 或更新版本。');
+      }
+      records = await _healthConnect.invokeListMethod<Object?>('read') ?? [];
+    } on PlatformException catch (error) {
+      throw Exception(switch (error.code) {
+        'permission_denied' => '未取得读取权限，可在系统设置里检查健康数据授权。',
+        'too_many_records' => '设备记录超出单次导入上限，请改用文件导入。',
+        _ => '无法读取 Health Connect，请确认设备已同步后重试。',
+      });
+    }
+    if (!mounted) return;
+    if (records.isEmpty) {
+      throw Exception('近 28 天没有可导入的记录。请检查来源应用是否已同步，以及睡眠记录是否包含实际睡着的阶段。');
+    }
+    final latest = <String, Map>{};
+    for (final record in records.cast<Map>()) {
+      final id = record['external_id'] as String;
+      final stamp = DateTime.parse(record['source_updated_at'] as String);
+      final previous = latest[id];
+      if (previous == null ||
+          stamp.isAfter(DateTime.parse(previous['source_updated_at']))) {
+        latest[id] = record;
+      }
+    }
+    final changes = latest.values.where((record) {
+      final saved = known[record['external_id']];
+      return saved == null ||
+          DateTime.parse(record['source_updated_at'])
+              .isAfter(DateTime.parse(saved));
+    }).toList();
+    if (changes.isEmpty) {
+      setState(() => message = '近 28 天没有新增或更正的设备记录。');
+      return;
+    }
+    final selected = changes
+        .map((record) => record['metric'] as String)
+        .toSet();
+    final metrics = selected.toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, change) => AlertDialog(
+          title: const Text('保存设备记录？'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('近 28 天 · 已跳过 ${latest.length - changes.length} 条无更新记录'),
+                for (final metric in metrics)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: selected.contains(metric),
+                    title: Text(healthMetrics[metric]?.$1 ?? metric),
+                    subtitle: Text(
+                      [
+                        '新增 ${changes.where((r) => r['metric'] == metric && !known.containsKey(r['external_id'])).length} 条',
+                        '更正 ${changes.where((r) => r['metric'] == metric && known.containsKey(r['external_id'])).length} 条',
+                      ].join(' · '),
+                    ),
+                    onChanged: (value) => change(() {
+                      if (value == true) {
+                        selected.add(metric);
+                      } else {
+                        selected.remove(metric);
+                      }
+                    }),
+                  ),
+                Text(
+                  state['ai_context_enabled'] == true
+                      ? '已允许私教读取健康摘要。'
+                      : '私教读取健康摘要已关闭。',
+                ),
+                const Text('练伴中已删除、设备上仍有的记录可能重新导入。仅勾选愿意保存的指标。'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: selected.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, true),
+              child: const Text('确认保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final pending = changes
+        .where((r) => selected.contains(r['metric']))
+        .toList();
+    for (var start = 0; start < pending.length; start += 100) {
+      if (!mounted) return;
+      final batch = pending.skip(start).take(100).toList();
+      try {
+        revision = await syncHealthBatch(
+          request: widget.request,
+          records: batch,
+          revision: revision,
+          allowed: () async {
+            if (!mounted ||
+                WidgetsBinding.instance.lifecycleState !=
+                    AppLifecycleState.resumed) {
+              return false;
+            }
+            final permitted = await _healthConnect.invokeMethod<bool>(
+              'canRead',
+              selected.toList(),
+            );
+            return mounted &&
+                permitted == true &&
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed;
+          },
+        );
+      } catch (error) {
+        throw Exception('已确认保存 $start 条，本批结果请重新导入核对。$error');
+      }
+    }
+    if (mounted) {
+      setState(() => message = '已处理 ${pending.length} 条新增或更正记录。');
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -193,15 +500,36 @@ class _HealthDataPageState extends State<HealthDataPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (busy) const LinearProgressIndicator(),
+          BusyLine(active: busy),
           if (message != null)
             Padding(padding: const EdgeInsets.all(8), child: Text(message!)),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.monitor_heart_outlined),
+              title: const Text('身体状态评估'),
+              subtitle: const Text('今日恢复 · 个人基线 · 7 / 28 / 90 天趋势'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: busy
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            RecoveryAssessmentPage(request: widget.request),
+                      ),
+                    ),
+            ),
+          ),
           ModuleSections(
             enabled: !busy,
             sections: [
               ModuleSection(
                 title: '授权与隐私',
-                description: '分别管理保存与AI使用授权',
+                icon: Icons.lock_outline,
+                description:
+                    settings['storage_enabled'] is bool &&
+                        settings['ai_context_enabled'] is bool
+                    ? '记录保存${settings['storage_enabled'] ? '已开启' : '已关闭'} · AI 读取${settings['ai_context_enabled'] ? '已开启' : '已关闭'}'
+                    : '分别管理保存与AI使用授权',
                 child: section('由你决定如何使用', [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -225,6 +553,7 @@ class _HealthDataPageState extends State<HealthDataPage> {
               ),
               ModuleSection(
                 title: '近期趋势',
+                icon: Icons.insights,
                 description: '查看测量摘要和近期恢复情况',
                 child: section('近期趋势', [
                   if ((summary['metrics'] as Map? ?? {}).isEmpty)
@@ -248,8 +577,28 @@ class _HealthDataPageState extends State<HealthDataPage> {
               if (settings['storage_enabled'] == true) ...[
                 ModuleSection(
                   title: '添加测量',
+                  icon: Icons.add_chart,
                   description: '手动记录或导入已有来源数据',
                   child: section('添加测量', [
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () =>
+                                  run(importHealthConnect, notifySaved: false),
+                        icon: const Icon(Icons.watch_outlined),
+                        label: const Text('从 Health Connect 导入'),
+                      ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      TextButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => run(reconcileDevice, notifySaved: false),
+                        icon: const Icon(Icons.compare_arrows),
+                        label: const Text('核对本机缺少的记录'),
+                      ),
                     choice('指标', metric, {
                       for (final e in healthMetrics.entries)
                         e.key: '${e.value.$1} / ${e.value.$2}',
@@ -324,12 +673,13 @@ class _HealthDataPageState extends State<HealthDataPage> {
                       ],
                     ),
                     const Text(
-                      'Health Connect、荣耀/华为健康和Withings尚未连接。可导入已有数据，来源由用户提供，未做厂商验证。',
+                      'Android 14 及以上可从 Health Connect 手动导入。若设备应用未同步到 Health Connect，可使用 JSON 文件。来源标签用于区分记录。',
                     ),
                   ]),
                 ),
                 ModuleSection(
                   title: '恢复反馈',
+                  icon: Icons.favorite_border,
                   description: '今天的睡眠感受、疲劳与临时限制',
                   child: section('今天的恢复反馈', [
                     choice('睡眠感受', sleep, {
@@ -384,6 +734,7 @@ class _HealthDataPageState extends State<HealthDataPage> {
               ],
               ModuleSection(
                 title: '记录管理',
+                icon: Icons.history,
                 description: '查看或删除最近28天的测量记录',
                 child: section('测量记录 · 最近28天', [
                   for (final r in records)

@@ -133,11 +133,11 @@ def require_ready(db):
     return result
 
 
-def reference(exercise_id, anchors, rms):
+def reference(exercise_id, anchors, rms, regions=None):
     if exercise_id in rms:
         return {'kind': 'confirmed_rm', 'label': '同动作有效RM参考', 'source_id': rms[exercise_id]['id'],
             'needs_calibration': False, 'version': VERSION}
-    region = PLAN_REGIONS[exercise_id]
+    region = PLAN_REGIONS.get(exercise_id) or (regions or {})[exercise_id]
     anchor = next(a for a in anchors['items'] if a['region'] == region)
     direct = exercise_id == anchor['exercise_id']
     return {'kind': 'reported_performance' if direct else 'regional_estimate',
@@ -164,12 +164,12 @@ def validate_load(exercise, anchors, rms):
             raise ValueError('首次同动作建议超过已报告表现，请重新生成更保守的目标')
 
 
-def add_references(plan, anchors, rms):
+def add_references(plan, anchors, rms, regions=None):
     for days in [plan['days']] + [w['days'] for w in plan['cycle_schedule']]:
         for day in days:
             for exercise in day['exercises']:
                 validate_load(exercise, anchors, rms)
-                exercise['load_reference'] = reference(exercise['exercise_id'], anchors, rms)
+                exercise['load_reference'] = reference(exercise['exercise_id'], anchors, rms, regions)
 
 
 def preserve_reference(exercise, previous):

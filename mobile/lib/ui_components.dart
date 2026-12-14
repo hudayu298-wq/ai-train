@@ -1,14 +1,249 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'ui_theme.dart';
+
+/// Pointer feedback only. The Material control keeps its hit box, keyboard
+/// activation and semantics, even when a press turns into a scroll.
+class PressFeedback extends StatefulWidget {
+  const PressFeedback({super.key, required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  State<PressFeedback> createState() => _PressFeedbackState();
+}
+
+class _PressFeedbackState extends State<PressFeedback> {
+  PointerDownEvent? down;
+
+  void release(PointerEvent event) {
+    if (down?.pointer == event.pointer) setState(() => down = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final enabled = widget.enabled && !reduce;
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) {
+        if (enabled && down == null && event.buttons == kPrimaryButton) {
+          setState(() => down = event);
+        }
+      },
+      onPointerMove: (event) {
+        if (down != null &&
+            (event.position - down!.position).distance > kTouchSlop) {
+          release(event);
+        }
+      },
+      onPointerUp: release,
+      onPointerCancel: release,
+      child: AnimatedScale(
+        scale: enabled && down != null ? .97 : 1,
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 120),
+        curve: AppMotion.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Keep the layout stable when a refresh starts or finishes.
+class BusyLine extends StatelessWidget {
+  const BusyLine({super.key, required this.active});
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 3,
+    child: !active
+        ? null
+        : MediaQuery.disableAnimationsOf(context)
+        ? Semantics(
+            label: '正在加载',
+            liveRegion: true,
+            child: const ColoredBox(color: AppColors.primary),
+          )
+        : const LinearProgressIndicator(semanticsLabel: '正在加载'),
+  );
+}
+
+class SectionHeading extends StatelessWidget {
+  const SectionHeading(this.title, {super.key, this.icon});
+  final String title;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Row(
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 21, color: AppColors.primary),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+        ),
+      ],
+    ),
+  );
+}
+
+class InfoStrip extends StatelessWidget {
+  const InfoStrip(
+    this.text, {
+    super.key,
+    this.icon = Icons.info_outline,
+    this.warning = false,
+  });
+  final String text;
+  final IconData icon;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: warning ? colors.errorContainer : AppColors.highlight,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              icon,
+              size: 19,
+              color: warning ? colors.onErrorContainer : AppColors.primary,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  height: 1.55,
+                  fontSize: 13,
+                  color: warning ? colors.onErrorContainer : AppColors.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A position in a sequence, never an indication of saved or completed work.
+class StepPosition extends StatelessWidget {
+  const StepPosition({
+    super.key,
+    required this.step,
+    required this.total,
+    required this.label,
+  });
+  final int step, total;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    child: ExcludeSemantics(
+      child: SizedBox(
+        height: 5,
+        child: Row(
+          children: [
+            for (int i = 1; i <= total; i++) ...[
+              if (i > 1) const SizedBox(width: 4),
+              Expanded(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: i == step ? AppColors.primary : AppColors.line,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class AppSearchField extends StatelessWidget {
+  const AppSearchField({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.onSearch,
+    this.maxLength,
+  });
+  final TextEditingController controller;
+  final String label;
+  final VoidCallback? onSearch;
+  final int? maxLength;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: controller,
+    maxLength: maxLength,
+    textInputAction: TextInputAction.search,
+    onSubmitted: (_) => onSearch?.call(),
+    decoration: InputDecoration(
+      labelText: label,
+      counterText: '',
+      suffixIcon: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ValueListenableBuilder(
+            valueListenable: controller,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: '清空搜索',
+                    onPressed: onSearch == null
+                        ? null
+                        : () {
+                            controller.clear();
+                            onSearch!();
+                          },
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+          ),
+          IconButton(
+            tooltip: '搜索',
+            onPressed: onSearch,
+            icon: const Icon(Icons.search),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+EdgeInsets readingInsets(BuildContext context, {double maxWidth = 840}) {
+  final width = MediaQuery.sizeOf(context).width;
+  final side = ((width - maxWidth) / 2).clamp(16.0, double.infinity);
+  return EdgeInsets.fromLTRB(side, 20, side, 32);
+}
 
 class ModuleSection {
   const ModuleSection({
     required this.title,
     required this.description,
     required this.child,
+    this.icon,
   });
   final String title, description;
+  final IconData? icon;
   final Widget child;
 }
 
@@ -45,7 +280,8 @@ class ModuleSectionsState extends State<ModuleSections> {
         Scrollable.ensureVisible(
           context,
           alignment: 0,
-          duration: const Duration(milliseconds: 180),
+          duration: AppMotion.scrollDuration(context),
+          curve: AppMotion.easeOut,
         );
       }
     });
@@ -69,7 +305,17 @@ class ModuleSectionsState extends State<ModuleSections> {
                       horizontal: 16,
                       vertical: 8,
                     ),
-                    title: Text(widget.sections[i].title),
+                    leading: widget.sections[i].icon == null
+                        ? null
+                        : Icon(
+                            widget.sections[i].icon,
+                            size: 21,
+                            color: AppColors.primary,
+                          ),
+                    title: Text(
+                      widget.sections[i].title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                     subtitle: Text(widget.sections[i].description),
                     trailing: const Icon(Icons.chevron_right, size: 20),
                     onTap: widget.enabled ? () => open(i) : null,
@@ -88,9 +334,15 @@ class ModuleSectionsState extends State<ModuleSections> {
             ),
           ),
           const SizedBox(height: 8),
-          Text(
+          StepPosition(
+            step: index + 1,
+            total: widget.sections.length,
+            label: '第 ${index + 1} 组，共 ${widget.sections.length} 组',
+          ),
+          const SizedBox(height: 12),
+          SectionHeading(
             '${index + 1} / ${widget.sections.length} · ${widget.sections[index].title}',
-            style: Theme.of(context).textTheme.titleLarge,
+            icon: widget.sections[index].icon,
           ),
           const SizedBox(height: 8),
           Text(

@@ -2,11 +2,13 @@
 import hashlib
 import json
 import re
+from threading import BoundedSemaphore
+from uuid import uuid4
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 try:
@@ -460,13 +462,26 @@ def ranked(rows, query, *, context=False, exercise_id=None, purpose=None):
             if not query or score(row)[0] or context and row['type'] == 'summary' and row['layer'] == 'short']
 
 
+def distinct_memories(rows):
+    """Collapse only equivalent representations of the same dated sources."""
+    seen = set()
+    for row in rows:
+        refs = sorted((ref['kind'], ref['id']) for ref in row['sources'])
+        key = digest(row['domain'], row['type'], row['status'], row['value'],
+                     row['valid_from'], row['valid_to'], refs or row['id'])
+        if key not in seen:
+            seen.add(key)
+            yield row
+
+
 def context(db, profile, labels, query, related, *, purpose='chat', day=None, allowed_domains=None):
     exercise_id = related[0]['id'] if len(related) == 1 else None
     rows = select_items(db, profile, labels, query=query, exercise_id=exercise_id, day=day, purpose=purpose, allowed_domains=allowed_domains)
     current_turns = {row['id'] for row in recent_window(db, exclusions(db), access=current_access(db))} if purpose == 'chat' else set()
     result, used = [], 0
     summarized_turns = set()
-    for row in ranked(rows, query, context=True, exercise_id=exercise_id, purpose=purpose):
+    ordered = ranked(rows, query, context=True, exercise_id=exercise_id, purpose=purpose)
+    for row in distinct_memories(ordered):
         if row['domain'] == 'profile' and row['status'] == 'current':
             continue  # Already supplied in known_profile.
         if row['type'] == 'quote' and row['sources'][0]['id'] in current_turns:
@@ -558,6 +573,7 @@ def queue_dialogue(db):
 
 class MemorySearch(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    semantic: bool = False
     query: str = Field(default='', max_length=500)
     domain: DOMAIN | None = None
     layer: LAYER | None = None
@@ -574,6 +590,11 @@ class MemoryPatch(BaseModel):
     expected_version: str = Field(min_length=1, max_length=180)
     value: object
     retract_previous: bool = False
+
+
+class IndexSetting(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    enabled: bool
 
 
 def public_row(row, detailed=False):
@@ -602,23 +623,84 @@ def detail_row(db, row):
     return {**result, 'sources': refs}
 
 
+_semantic_slot = BoundedSemaphore(1)
+
+
+def related_memories(query, candidates, saved):
+    """Only locally encoded passages may be reused. Never cache a query vector."""
+    if not candidates:
+        return 'empty', [], {}
+    if not _semantic_slot.acquire(blocking=False):
+        return 'busy', [], {}
+    try:
+        if __package__:
+            from .services import retrieval_inference as neural
+        else:
+            from services import retrieval_inference as neural
+        if not neural.assets_present('embedding'):
+            return 'unavailable', [], {}
+        texts = [row['title'] + ' ' + json.dumps(row['value'], ensure_ascii=False)[:320]
+                 for row in candidates]
+        vector = neural.embed([query], query=True)[0]
+        model = neural.model_hash()
+        keys = [digest(row) for row in candidates]
+        cached = saved.get('vectors', {}) if saved.get('model') == model else {}
+        missing = [i for i, key in enumerate(keys) if key not in cached]
+        encoded = dict(zip(missing, neural.embed([texts[i] for i in missing]), strict=True))
+        vectors = [cached[key] if key in cached else encoded[i] for i, key in enumerate(keys)]
+        scores = [sum(a*b for a, b in zip(vector, value, strict=True)) for value in vectors]
+        order = sorted(range(len(scores)), key=lambda i: -scores[i])
+        index = {key: value for key, value, row in zip(keys, vectors, candidates, strict=True)
+                 if row['domain'] in ('plan', 'training') and row['status'] == 'current'}
+        return 'local', [keys[i] for i in order if scores[i] > 0], {'model': model, 'vectors': index}
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return 'unavailable', [], {}
+    finally:
+        _semantic_slot.release()
+
+
 def router(connection, profile_facts, labels, update, forget_profile, day_provider):
     api = APIRouter(prefix='/api/coach/memories')
 
-    def search_repo(db, request):
+    def filtered(db, request):
         if request.start and request.end and request.start > request.end:
             raise HTTPException(422, '开始日期不能晚于结束日期')
-        arguments = request.model_dump(exclude={'cursor', 'limit'})
-        rows = ranked(select_items(db, profile_facts(db), labels, **arguments, day=day_provider()),
-                      request.query, exercise_id=request.exercise_id)
+        arguments = request.model_dump(exclude={'cursor', 'limit', 'semantic'})
+        return list(select_items(db, profile_facts(db), labels, **arguments, day=day_provider()))
+
+    def search_repo(db, request, related=None, persist=False):
+        available = filtered(db, request)
+        rows = ranked(available, request.query, exercise_id=request.exercise_id)
+        extra = {}
+        if related is not None:
+            status, matches, index = related
+            shown = {row['id'] for row in rows}
+            fresh = {digest(row): row for row in available}
+            if persist and status == 'local':
+                index['vectors'] = {k: v for k, v in index['vectors'].items() if k in fresh}
+                db.write('memory_vectors', 'recent', index)
+            related_rows = (fresh[key] for key in matches if key in fresh)
+            # Do not surface a second representation as a separate suggestion.
+            unique = distinct_memories([*rows, *related_rows])
+            extra['semantic'] = {'status': status, 'items': [
+                public_row(row) for row in unique if row['id'] not in shown][:3]}
         if request.cursor:
             offset = next((i + 1 for i, row in enumerate(rows) if row['id'] == request.cursor), None)
             if offset is None:
                 raise HTTPException(409, '记忆列表有变化，请从第一页重新读取')
             rows = rows[offset:]
         page = rows[:request.limit]
-        return {'items': [public_row(row) for row in page],
-                'next_cursor': page[-1]['id'] if len(rows) > request.limit else None}
+        cursor = page[-1]['id'] if len(rows) > request.limit else None
+        if related is not None and status == 'local':
+            # Keep page boundaries lexical so the existing cursor remains stable.
+            ranks = {key: rank for rank, key in enumerate(matches)}
+            def fusion(pair):
+                rank, row = pair
+                semantic = ranks.get(digest(row))
+                return 1 / (10 + rank) + (0 if semantic is None else 1 / (10 + semantic))
+            page = [row for _, row in sorted(enumerate(page), key=fusion, reverse=True)]
+        return {**extra, 'items': [public_row(row) for row in page],
+                'next_cursor': cursor}
 
     def require(db, key):
         row = lookup_item(db, profile_facts(db), labels, key, day_provider())
@@ -627,20 +709,62 @@ def router(connection, profile_facts, labels, update, forget_profile, day_provid
         return row
 
     @api.get('')
-    def browse(domain: DOMAIN | None = None, layer: LAYER | None = None, start: date | None = None,
+    def browse(response: Response, domain: DOMAIN | None = None, layer: LAYER | None = None, start: date | None = None,
                end: date | None = None, historical: bool = False, limit: int = Query(20, ge=1, le=50),
                cursor: str | None = Query(None, max_length=180)):
+        response.headers['Cache-Control'] = 'no-store'
         with connection() as db:
             return search_repo(db, MemorySearch(domain=domain, layer=layer, start=start, end=end,
                                                 historical=historical, limit=limit, cursor=cursor))
 
+    @api.get('/index-settings')
+    def index_settings(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        with connection() as db:
+            return {'enabled': bool(db.read('memory_index_settings', 'consent'))}
+
+    @api.put('/index-settings')
+    def update_index(body: IndexSetting):
+        with connection() as db:
+            db.lock_user()
+            db.remove('memory_vectors', 'recent')
+            if body.enabled:
+                db.write('memory_index_settings', 'consent', {'nonce': uuid4().hex})
+            else:
+                db.remove('memory_index_settings', 'consent')
+            return {'enabled': body.enabled}
+
     @api.post('/search')
-    def search(request: MemorySearch):
+    def search(request: MemorySearch, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        if request.semantic and request.query and not request.cursor:
+            with connection() as db:
+                access = current_access(db)
+                available = list(distinct_memories(filtered(db, request)))
+                consent = db.read('memory_index_settings', 'consent')
+                saved = (db.read('memory_vectors', 'recent') or {}) if consent else {}
+                top = ranked(available, request.query, exercise_id=request.exercise_id)[:8]
+                candidates = [row for row in top if row['type'] != 'quote']
+                hits = {row['id'] for row in candidates}
+                groups = {}
+                for row in available:
+                    if row['id'] not in hits and row['type'] != 'quote':
+                        groups.setdefault(row['domain'], []).append(row)
+                candidates += [group[i] for i in range(24) for group in groups.values() if i < len(group)][:24-len(candidates)]
+            # Release the connection during CPU inference, then re-read permissions
+            # and match exact row fingerprints before exposing any result.
+            related = related_memories(request.query, candidates, saved)
+            with connection() as db:
+                db.lock_user()
+                if current_access(db) != access or db.read('memory_index_settings', 'consent') != consent:
+                    raise HTTPException(409, '记忆或授权已变化，请重新搜索')
+                return search_repo(db, request, related, persist=bool(consent))
         with connection() as db:
             return search_repo(db, request)
 
     @api.get('/{key}')
-    def detail(key: str):
+    def detail(key: str, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
         with connection() as db:
             return detail_row(db, require(db, key))
 

@@ -17,9 +17,13 @@ def create_app():
     try:
         from . import legacy_api as api
         from .modules.nutrition.api import router as nutrition_router
+        from .modules.recovery.api import router as recovery_router
+        from .modules.online_coaching.api import router as online_coaching_router
     except ImportError:
         import legacy_api as api
         from modules.nutrition.api import router as nutrition_router
+        from modules.recovery.api import router as recovery_router
+        from modules.online_coaching.api import router as online_coaching_router
 
     production = os.environ.get('APP_ENV') == 'production'
     app = FastAPI(title='练伴 API', version='0.5.1',
@@ -49,6 +53,8 @@ def create_app():
     app.include_router(api.router)
     app.include_router(nutrition_router(api.nutrition))
     app.include_router(api.health_data.router(connection))
+    app.include_router(recovery_router(connection))
+    app.include_router(online_coaching_router(connection, runtime.DATA))
     app.include_router(api.mobility.router(connection))
     app.include_router(api.coach.router(connection, api.Profile, api.coach_context))
     app.include_router(api.memory.router(connection, api.coach.facts, api.coach.LABELS,

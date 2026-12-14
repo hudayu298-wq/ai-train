@@ -4,15 +4,18 @@ import 'dart:convert';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import 'coaching_engine.dart';
+import 'bar_tracker.dart';
 import 'motion_evidence_panel.dart';
 import 'motion_replay.dart';
 import 'motion_replay_page.dart';
 import '../exercise_reference.dart';
+import '../ui_components.dart';
 
 class LiveSession extends StatefulWidget {
   const LiveSession({
@@ -38,6 +41,12 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
   final tts = FlutterTts();
   final gate = CueGate();
   CameraController? camera;
+  final tracker = BarTracker();
+  bool tracking = false, autoLocate = false;
+  bool get canTrack =>
+      android &&
+      camera?.description.lensDirection == CameraLensDirection.back &&
+      [90, 270].contains(camera?.description.sensorOrientation);
   PoseDetector? detector;
   final clock = Stopwatch()..start();
   bool opening = false, processing = false, running = false, sound = true;
@@ -232,6 +241,37 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
           );
         }
       }
+      if (tracking && canTrack && (tracker.seed != null || autoLocate)) {
+        if (poses.length != 1 ||
+            detectionMs > 400 ||
+            c.value.deviceOrientation != DeviceOrientation.portraitUp) {
+          tracker.stop();
+        } else {
+          try {
+            if (autoLocate && tracker.seed == null) {
+              final joint = guide.id == 'squat' ? 'shoulder' : 'wrist';
+              final anchors =
+                  [points['left$joint'], points['right$joint']]
+                      .whereType<Joint>()
+                      .where((j) => j.confidence >= .75)
+                      .toList()
+                    ..sort((a, b) => b.confidence.compareTo(a.confidence));
+              if (anchors.isNotEmpty) {
+                final anchor = anchors.first;
+                tracker.locate(
+                  image,
+                  c.description.sensorOrientation,
+                  started,
+                  Offset(anchor.x, anchor.y),
+                );
+              }
+            }
+            tracker.update(image, c.description.sensorOrientation, started);
+          } catch (_) {
+            tracker.stop();
+          }
+        }
+      }
       final result = engine.process(
         points,
         started,
@@ -301,6 +341,8 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
     angleConfirmed = false;
     engine.resetMotion();
     engine.validSince = null;
+    tracker.reset();
+    tracking = false;
     final old = camera;
     camera = null;
     await tts.stop();
@@ -381,7 +423,7 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text('${guide.name} · 实时训练')),
     body: ListView(
-      padding: const EdgeInsets.all(18),
+      padding: readingInsets(context, maxWidth: 600),
       children: [
         if (widget.exerciseDetails != null)
           ExpansionTile(
@@ -396,6 +438,14 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
                 ),
               ),
             ],
+          ),
+        if (!native)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: InfoStrip(
+              'Web 当前展示拍摄模板；实时姿态检测需在 Android / iOS 客户端运行。',
+              icon: Icons.phone_android,
+            ),
           ),
         Text(
           guide.instructions,
@@ -418,14 +468,49 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
                   IgnorePointer(
                     child: CustomPaint(painter: GuidePainter(guide, ready)),
                   ),
+                  if (tracking && canTrack)
+                    LayoutBuilder(
+                      builder: (context, box) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: (event) => setState(
+                          () => tracker.reset(
+                            Offset(
+                              event.localPosition.dx / box.maxWidth,
+                              event.localPosition.dy / box.maxHeight,
+                            ),
+                          ),
+                        ),
+                        child: CustomPaint(painter: BarOverlay(tracker)),
+                      ),
+                    ),
                   Positioned(
                     left: 16,
                     top: 12,
-                    child: Text(
-                      running
-                          ? '实时计次 $reps'
-                          : '侧面机位 · ${guide.horizontal ? '卧姿' : '站姿'}取景',
-                      style: const TextStyle(color: Colors.white),
+                    right: 16,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .72),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 6,
+                            horizontal: 10,
+                          ),
+                          child: Text(
+                            running
+                                ? '实时计次 $reps'
+                                : '侧面机位 · ${guide.horizontal ? '卧姿' : '站姿'}取景',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -434,7 +519,42 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 12),
-        Text(status),
+        InfoStrip(
+          status,
+          icon: running ? Icons.timer_outlined : Icons.videocam_outlined,
+        ),
+        const SizedBox(height: 8),
+        if (canTrack)
+          SwitchListTile(
+            title: const Text('实验性杠铃跟踪 · 后置竖屏'),
+            subtitle: Text(
+              !tracking
+                  ? '开启后点选杠铃片中心。仅在内存中比对图块，不参与计次、姿态判断或保存。'
+                  : autoLocate && tracker.seed == null
+                  ? '正在寻找清晰的圆形标记，可随时点选。重新定位后另起轨迹。'
+                  : tracker.lost
+                  ? '跟踪中断。画面不清或存在相似位置，请重新点选。'
+                  : tracker.seed == null
+                  ? '固定手机，点按画面中的杠铃片中心。'
+                  : '${tracker.automatic ? '自动候选 · ' : ''}最近 ${tracker.points.length} 帧 · 绿线为图块移动路径，可能漂移。点击重新定位。',
+            ),
+            value: tracking,
+            onChanged: (value) => setState(() {
+              tracking = value;
+              autoLocate = false;
+              tracker.reset();
+            }),
+          ),
+        if (canTrack && tracking)
+          SwitchListTile(
+            title: const Text('自动寻找杠铃片标记'),
+            subtitle: const Text('在手腕或肩附近寻找高对比圆形图案，可能误选。请核对位置，点按画面可手动修正。'),
+            value: autoLocate,
+            onChanged: (v) => setState(() {
+              autoLocate = v;
+              tracker.reset();
+            }),
+          ),
         Text('本次已结束 ${completedSets.length} 组检测；完成训练后需确认并保存实际组次。'),
         const SizedBox(height: 12),
         MotionEvidencePanel(
@@ -521,7 +641,7 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
                   ),
             child: Text('查看本地轨迹JSON（${trace.frames.length}帧）'),
           ),
-        if (!native) const Text('Web 当前展示拍摄模板；实时姿态检测需在 Android / iOS 客户端运行。'),
+
         if (failure != null)
           Text(failure!, style: const TextStyle(color: Colors.red)),
         if (native && camera == null)

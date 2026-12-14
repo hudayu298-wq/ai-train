@@ -60,19 +60,31 @@ class TrainingPlanOverview extends StatelessWidget {
           style: const TextStyle(color: AppColors.muted),
         ),
         const SizedBox(height: 12),
-        const Text('训练日安排', style: TextStyle(fontWeight: FontWeight.w600)),
+        Text('训练日安排', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
         const Text(
           '先看每天的目标，展开对应训练日查看动作与负荷。',
           style: TextStyle(color: AppColors.muted),
         ),
         const SizedBox(height: 12),
-        for (final day in days)
+        for (final (index, day) in days.indexed)
           Card(
             child: ExpansionTile(
               key: PageStorageKey(
-                'plan-day-${plan['id'] ?? plan['generation_id'] ?? plan['name']}-${day['name']}',
+                'plan-day-${plan['id'] ?? plan['generation_id'] ?? plan['name']}-$index-${day['name']}',
               ),
               maintainState: true,
+              leading: CircleAvatar(
+                radius: 15,
+                backgroundColor: AppColors.highlight,
+                child: Text(
+                  '${index + 1}',
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
               tilePadding: const EdgeInsets.symmetric(
                 horizontal: 16,
                 vertical: 8,
@@ -80,6 +92,7 @@ class TrainingPlanOverview extends StatelessWidget {
               childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               title: Text(
                 '${day['name']} · ${focusLabels[day['focus']] ?? '待注明训练部位'}',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               subtitle: Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -110,6 +123,13 @@ class TrainingPlanOverview extends StatelessWidget {
               children: [
                 if (day['training_method'] == 'five_by_five')
                   const Text('5×5用于指定主项；恢复周按确认的减量组数执行。'),
+                for (final group in day['execution_groups'] as List? ?? [])
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '交替组 · ${(group as List).map((id) => exercises[id] ?? id).join(' → ')}',
+                    ),
+                  ),
                 for (final e in day['exercises']) ...[
                   const Divider(height: 24),
                   Align(
@@ -124,7 +144,11 @@ class TrainingPlanOverview extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     child: Text(
                       '${e['weight_kg'] ?? '待确认'} kg · ${e['sets']}组 × ${e['reps']}次',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                   Align(

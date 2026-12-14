@@ -31,6 +31,15 @@ class CycleSchedulePreview extends StatelessWidget {
       children: [
         for (final week in schedule)
           ExpansionTile(
+            key: PageStorageKey(
+              "week-${plan['id'] ?? plan['name']}-${week['week']}",
+            ),
+            leading: Icon(
+              week['week'] == (plan['cycle_week'] ?? 1)
+                  ? Icons.today
+                  : Icons.date_range_outlined,
+              size: 20,
+            ),
             title: Text(
               '第${week['week']}周 · ${phaseLabel(week['phase'])}${week['week'] == (plan['cycle_week'] ?? 1) ? ' · 当前' : ''}',
             ),

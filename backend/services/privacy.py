@@ -88,7 +88,7 @@ def plan_targets(plan,*,invalidated=True):
     keep=('id','name','source','version','base_plan_id','generation_id','cycle_id','cycle_week','cycle_weeks',
         'week_attempt','cycle_schedule_origin','cycle_policy_version','cycle_started_on','week_started_on',
         'cycle_reviewed_on','cycle_complete','effective_until','split_type','training_program_version',
-        'created_at','created_on','effective_at','previous_cycle_id')
+        'created_at','created_on','effective_at','previous_cycle_id','user_edited_weeks')
     value={k:deepcopy(plan[k]) for k in keep if k in plan}
     value['days']=target_days(plan.get('days',[]),invalidated=invalidated)
     if 'cycle_baseline_days' in plan:value['cycle_baseline_days']=target_days(plan['cycle_baseline_days'],invalidated=invalidated)
@@ -118,6 +118,15 @@ def invalidate(db,*,reason,domains):
     stamp=d.now().isoformat()
     db.write('privacy_meta','context_epoch',{'nonce':uuid4().hex,'reason':reason,'updated_at':stamp})
     db.invalidate_private_cache()
+    db.remove('memory_vectors','recent')
+    for row in db.records('coaching_seen'):
+        db.remove('coaching_seen', row['id'])
+    for row in db.records('coaching_message'):
+        db.remove('coaching_message', row['id'])
+    for row in db.records('coaching_review'):
+        value={k:v for k,v in row.items() if k not in ('id','text')}
+        value.update(text='',privacy_invalidated=True)
+        db.write('coaching_review',row['id'],value)
     for row in db.records('memory_summary'):
         db.remove('memory_summary',row['id'])
     db.remove('memory_job','dialogue')

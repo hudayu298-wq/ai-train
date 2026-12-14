@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
 import 'package:http/http.dart' as http;
 
 import '../coach_avatar.dart';
@@ -8,6 +9,7 @@ import '../coaches/coach_pet.dart';
 import '../ui_theme.dart';
 import 'session.dart';
 import 'wechat_login.dart';
+import '../ui_components.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -23,6 +25,7 @@ class _LoginPageState extends State<LoginPage> {
   String mode = 'login';
   String? challenge, error, notice;
   bool busy = false, agreed = false, obscurePassword = true;
+  bool connecting = false;
   Map<String, dynamic>? config;
 
   @override
@@ -32,6 +35,11 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> loadConfig() async {
+    if (connecting || busy) return;
+    setState(() {
+      connecting = true;
+      error = null;
+    });
     try {
       final response = await http
           .get(Uri.parse('$apiBase/api/auth/config'))
@@ -40,6 +48,8 @@ class _LoginPageState extends State<LoginPage> {
       if (mounted) setState(() => config = jsonDecode(response.body));
     } catch (_) {
       if (mounted) setState(() => error = '无法连接服务，请检查网络后重试');
+    } finally {
+      if (mounted) setState(() => connecting = false);
     }
   }
 
@@ -247,8 +257,15 @@ class _LoginPageState extends State<LoginPage> {
         controller: email,
         enabled: !busy && challenge == null,
         keyboardType: TextInputType.emailAddress,
+        autocorrect: false,
+        textInputAction: mode == 'reset'
+            ? TextInputAction.done
+            : TextInputAction.next,
         autofillHints: const [AutofillHints.email],
-        decoration: const InputDecoration(labelText: '邮箱'),
+        decoration: const InputDecoration(
+          labelText: '邮箱',
+          prefixIcon: Icon(Icons.mail_outline, size: 20),
+        ),
       ),
       const SizedBox(height: 12),
       if (mode != 'reset' || challenge != null) ...[
@@ -256,12 +273,15 @@ class _LoginPageState extends State<LoginPage> {
           controller: password,
           enabled: !busy && (challenge == null || mode == 'reset'),
           obscureText: obscurePassword,
+          autocorrect: false,
+          enableSuggestions: false,
           autofillHints: [
             mode == 'login'
                 ? AutofillHints.password
                 : AutofillHints.newPassword,
           ],
           decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.lock_outline, size: 20),
             suffixIcon: IconButton(
               tooltip: obscurePassword ? '显示密码' : '隐藏密码',
               onPressed: () =>
@@ -298,6 +318,7 @@ class _LoginPageState extends State<LoginPage> {
           controller: code,
           enabled: !busy,
           keyboardType: TextInputType.number,
+          autofillHints: const [AutofillHints.oneTimeCode],
           maxLength: 6,
           decoration: const InputDecoration(
             labelText: '邮件验证码',
@@ -333,31 +354,32 @@ class _LoginPageState extends State<LoginPage> {
           ),
         ],
       ),
+      BusyLine(active: busy || connecting),
       if (error != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Text(
-            error!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
+          child: InfoStrip(error!, warning: true),
         ),
       if (notice != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Text(notice!),
+          child: InfoStrip(notice!),
         ),
-      FilledButton(
-        onPressed: busy || config == null ? null : submit,
-        child: Text(
-          busy
-              ? '请稍候…'
-              : mode == 'login'
-              ? '登录'
-              : challenge == null
-              ? '发送验证码'
-              : mode == 'register'
-              ? '验证并注册'
-              : '重置密码',
+      PressFeedback(
+        enabled: !busy && config != null,
+        child: FilledButton(
+          onPressed: busy || config == null ? null : submit,
+          child: Text(
+            busy
+                ? '请稍候…'
+                : mode == 'login'
+                ? '登录'
+                : challenge == null
+                ? '发送验证码'
+                : mode == 'register'
+                ? '验证并注册'
+                : '重置密码',
+          ),
         ),
       ),
       if (mode == 'login' && config?['wechat_enabled'] == true) ...[
@@ -397,10 +419,11 @@ class _LoginPageState extends State<LoginPage> {
                         challenge = error = notice = null;
                         code.clear();
                         password.clear();
+                        obscurePassword = true;
                       }),
                 child: Text(item.$2),
               ),
-          if (config == null)
+          if (config == null && !connecting)
             TextButton(onPressed: loadConfig, child: const Text('重试连接')),
         ],
       ),

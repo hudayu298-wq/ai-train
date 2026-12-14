@@ -31,8 +31,7 @@ def active_plan(db):
 
 
 def day_inputs(days):
-    return [{**{k: d.get(k) for k in ('name', 'weekday', 'start_time', 'duration_minutes', 'focus', 'session_goal', 'training_method', 'primary_exercise_id')},
-        'exercises': [{k: e.get(k) for k in ('exercise_id', 'weight_kg', 'sets', 'reps', 'rest_seconds', 'target_rir')} for e in d['exercises']]} for d in days]
+    return periodization.day_signature(days)
 
 
 def profile_ready(facts):
@@ -112,7 +111,7 @@ def router(connection, get_profile, get_rm, assess_plan):
             key = str(uuid4())
             undone_at = datetime.now(timezone.utc).isoformat()
             restored = {**previous, 'source': 'user', 'effective_at': undone_at, 'version': current['version'] + 1,
-                'base_plan_id': current['id'], 'latest_change': None, 'note': '已撤销上一次AI进阶，恢复对应训练目标。'}
+                'base_plan_id': current['id'], 'latest_change': None, 'note': '已撤销上一次调整，恢复对应训练目标。'}
             db.write('plan', key, restored)
             event.update(undone_by=key, undone_at=undone_at)
             db.write('plan_change', event_id, event)

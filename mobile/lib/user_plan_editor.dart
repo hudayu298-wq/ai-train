@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'cycle_plan_panel.dart';
 import 'training_plan_overview.dart';
+import 'ui_components.dart';
 
 class UserPlanEditor extends StatefulWidget {
   const UserPlanEditor({
@@ -15,6 +16,7 @@ class UserPlanEditor extends StatefulWidget {
     this.exerciseDetails = const {},
     this.currentPlan,
     this.onCompleteProfile,
+    this.futureWeek,
   });
   final Future<dynamic> Function(String, Map<String, dynamic>) post;
   final Future<void> Function() onSaved;
@@ -24,6 +26,7 @@ class UserPlanEditor extends StatefulWidget {
   final bool compact, autoGenerate;
   final Map<String, dynamic>? currentPlan;
   final VoidCallback? onCompleteProfile;
+  final Map<String, dynamic>? futureWeek;
   @override
   State<UserPlanEditor> createState() => _UserPlanEditorState();
 }
@@ -38,6 +41,7 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
   final rir = TextEditingController();
   final dayGoal = TextEditingController();
   final dayMetadata = <String, Map<String, dynamic>>{};
+  final groupOverrides = <String, List<List<String>>>{};
   String selectedFocus = 'full_body', selectedMethod = 'straight_sets';
   String? selectedPrimary;
   String exercise = 'bench';
@@ -49,6 +53,8 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
   Map<String, dynamic>? assessment;
   Map<String, dynamic>? aiDraft;
   String? generationId, basePlanId;
+  Map<String, dynamic>? get editorSource =>
+      aiDraft ?? widget.futureWeek ?? widget.currentPlan;
 
   @override
   void initState() {
@@ -57,9 +63,13 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
     final plan = widget.currentPlan;
     if (plan != null) {
       basePlanId = plan['id'];
-      if (!widget.compact && plan['source'] == 'ai') aiDraft = plan;
+      if (widget.futureWeek == null &&
+          !widget.compact &&
+          plan['source'] == 'ai') {
+        aiDraft = plan;
+      }
       title.text = plan['name'];
-      for (final d in plan['days']) {
+      for (final d in editorSource!['days']) {
         for (final e in d['exercises']) {
           entries.add({'day': d['name'], ...Map<String, dynamic>.from(e)});
         }
@@ -238,32 +248,59 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
           if (k != 'target_rir' || e[k] != null) k: e[k],
       });
     }
+    final editedDays = <Map<String, dynamic>>[
+      for (final d in groups.entries)
+        {
+          'name': d.key,
+          'exercises': d.value,
+          for (final original in editorSource?['days'] ?? [])
+            if (original['name'] == d.key)
+              for (final key in [
+                'weekday',
+                'start_time',
+                'duration_minutes',
+                'focus',
+                'session_goal',
+                'training_method',
+                'primary_exercise_id',
+              ])
+                if (original[key] != null) key: original[key],
+          ...?dayMetadata[d.key],
+          'execution_groups': groupsFor(d.key),
+        },
+    ];
+    if (widget.futureWeek case final week?) {
+      final plan = widget.currentPlan!;
+      return {
+        'name': plan['name'],
+        'base_plan_id': plan['id'],
+        'edited_cycle_week': week['week'],
+        'days': plan['days'],
+        'cycle_schedule': [
+          for (final original in plan['cycle_schedule'])
+            if (original['week'] == week['week'])
+              {
+                'week': week['week'],
+                'phase': week['phase'],
+                'purpose': week['purpose'],
+                'days': editedDays,
+              }
+            else
+              {
+                'week': original['week'],
+                'phase': original['phase'],
+                'purpose': original['purpose'],
+                'days': original['days'],
+              },
+        ],
+      };
+    }
     return {
       'name': title.text.trim(),
       if (generationId != null) 'generation_id': generationId,
       if (generationId == null && basePlanId != null)
         'base_plan_id': basePlanId,
-      'days': [
-        for (final d in groups.entries)
-          {
-            'name': d.key,
-            'exercises': d.value,
-            for (final original
-                in (aiDraft ?? widget.currentPlan)?['days'] ?? [])
-              if (original['name'] == d.key)
-                for (final key in [
-                  'weekday',
-                  'start_time',
-                  'duration_minutes',
-                  'focus',
-                  'session_goal',
-                  'training_method',
-                  'primary_exercise_id',
-                ])
-                  if (original[key] != null) key: original[key],
-            ...?dayMetadata[d.key],
-          },
-      ],
+      'days': editedDays,
     };
   }
 
@@ -284,10 +321,128 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
             'name': group.key,
             'exercises': group.value,
             ...?dayMetadata[group.key],
+            'execution_groups': groupsFor(group.key),
           },
       ],
     };
   }
+
+  List<List<String>> groupsFor(String name) {
+    final ids = entries
+        .where((e) => e['day'] == name)
+        .map((e) => e['exercise_id'])
+        .toSet();
+    final original = (editorSource?['days'] as List? ?? [])
+        .where((d) => d['name'] == name)
+        .firstOrNull;
+    final groups =
+        groupOverrides[name] ??
+        (original?['execution_groups'] as List? ?? [])
+            .map((group) => List<String>.from(group as List))
+            .toList();
+    return groups
+        .map((group) => group.where(ids.contains).toList())
+        .where((group) => group.length >= 2)
+        .toList();
+  }
+
+  Future<void> addGroup(String name) async {
+    final existing = groupsFor(name);
+    final assigned = existing.expand((group) => group).toSet();
+    final ids = entries
+        .where((e) => e['day'] == name && !assigned.contains(e['exercise_id']))
+        .map((e) => e['exercise_id'] as String)
+        .toSet();
+    final selected = <String>[];
+    final result = await showDialog<List<String>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text('$name · 新建交替组'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('依执行顺序选择 2 至 4 个动作。'),
+                for (final id in ids)
+                  CheckboxListTile(
+                    value: selected.contains(id),
+                    title: Text(widget.exercises[id] ?? id),
+                    subtitle: selected.contains(id)
+                        ? Text('第 ${selected.indexOf(id) + 1} 个')
+                        : null,
+                    onChanged: !selected.contains(id) && selected.length == 4
+                        ? null
+                        : (checked) => update(() {
+                            if (checked == true) {
+                              selected.add(id);
+                            } else {
+                              selected.remove(id);
+                            }
+                          }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: selected.length < 2
+                  ? null
+                  : () => Navigator.pop(context, selected),
+              child: const Text('使用顺序'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() => groupOverrides[name] = [...existing, result]);
+    }
+  }
+
+  Widget groupEditor() => ExpansionTile(
+    title: const Text('计划交替组'),
+    subtitle: const Text('开练时继承动作顺序，休息仍按计划确认'),
+    children: [
+      for (final name in entries.map((e) => e['day'] as String).toSet()) ...[
+        for (final group in groupsFor(name))
+          ListTile(
+            title: Text(name),
+            subtitle: Text(
+              group.map((id) => widget.exercises[id] ?? id).join(' → '),
+            ),
+            trailing: IconButton(
+              tooltip: '移除此交替组',
+              icon: const Icon(Icons.remove_circle_outline),
+              onPressed: busy
+                  ? null
+                  : () => setState(
+                      () => groupOverrides[name] = groupsFor(name)
+                          .where(
+                            (candidate) => !candidate.every(group.contains),
+                          )
+                          .toList(),
+                    ),
+            ),
+          ),
+        if (entries
+                .where((e) => e['day'] == name)
+                .map((e) => e['exercise_id'])
+                .toSet()
+                .difference(groupsFor(name).expand((group) => group).toSet())
+                .length >=
+            2)
+          TextButton(
+            onPressed: busy ? null : () => addGroup(name),
+            child: Text('为 $name 添加交替组'),
+          ),
+      ],
+    ],
+  );
 
   void addEntry() {
     try {
@@ -359,9 +514,88 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
     });
   }
 
+  final excludedEquipment = <String>{}, excludedRegions = <String>{};
+  String difficultyLimit = '';
+
+  Map<String, dynamic> get filters => {
+    if (excludedEquipment.isNotEmpty)
+      'excluded_equipment': excludedEquipment.toList(),
+    if (excludedRegions.isNotEmpty)
+      'excluded_regions': excludedRegions.toList(),
+    if (difficultyLimit.isNotEmpty) 'max_difficulty': difficultyLimit,
+  };
+
+  Widget generationFilters() {
+    final equipment = <String>{}, regions = <String>{};
+    for (final e in widget.exerciseDetails.values) {
+      equipment.addAll(
+        (e['equipment'] as String? ?? '')
+            .split(RegExp(r'[/、,，+]'))
+            .map((v) => v.trim())
+            .where((v) => v.isNotEmpty),
+      );
+      regions.addAll((e['body_regions'] as List? ?? []).whereType<String>());
+    }
+    Widget exclude(String title, Set<String> options, Set<String> chosen) =>
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final option in options.toList()..sort())
+                  FilterChip(
+                    label: Text(option),
+                    selected: chosen.contains(option),
+                    onSelected: busy
+                        ? null
+                        : (on) => setState(() {
+                            if (on) {
+                              chosen.add(option);
+                            } else {
+                              chosen.remove(option);
+                            }
+                          }),
+                  ),
+              ],
+            ),
+          ],
+        );
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: Text(filters.isEmpty ? '本次生成限制' : '已设置本次生成限制'),
+      subtitle: const Text('只影响下一次生成，不改画像和已有计划。按目录标签筛选，请核对动作实际涉及的部位。'),
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: difficultyLimit,
+          decoration: const InputDecoration(labelText: '动作难度上限'),
+          items: [
+            for (final item in const {
+              '': '沿用默认规则',
+              'beginner': '初级',
+              'intermediate': '中级',
+              'advanced': '高级',
+            }.entries)
+              DropdownMenuItem(value: item.key, child: Text(item.value)),
+          ],
+          onChanged: busy
+              ? null
+              : (v) => setState(() => difficultyLimit = v ?? ''),
+        ),
+        const SizedBox(height: 12),
+        exclude('排除不可用器械', equipment, excludedEquipment),
+        exclude('排除暂不训练的部位', regions, excludedRegions),
+      ],
+    );
+  }
+
   Future<void> generate() => run(() async {
     final result = Map<String, dynamic>.from(
-      await widget.post('/plans/generate', {}),
+      await widget.post(
+        filters.isEmpty ? '/plans/generate' : '/plans/generate/filtered',
+        filters,
+      ),
     );
     if (!mounted) return;
     setState(() {
@@ -370,6 +604,7 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
       basePlanId = null;
       title.text = result['name'];
       dayMetadata.clear();
+      groupOverrides.clear();
       entries.clear();
       for (final d in result['days']) {
         for (final e in d['exercises']) {
@@ -396,7 +631,11 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
             }
           }),
     child: Text(
-      widget.compact ? (aiDraft == null ? '保存修改' : '确认使用这个计划') : '保存我的计划并评估',
+      widget.futureWeek != null
+          ? '确认保存第${widget.futureWeek!['week']}周'
+          : widget.compact
+          ? (aiDraft == null ? '保存修改' : '确认使用这个计划')
+          : '保存我的计划并评估',
     ),
   );
 
@@ -404,7 +643,7 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
     const Divider(height: 28),
     Text('检查与调整计划草稿', style: Theme.of(context).textTheme.titleLarge),
     const Text('重量为空表示待确认；开始该动作前应先填写合适的负荷。'),
-    field('计划名称', title, text: true),
+    if (widget.futureWeek == null) field('计划名称', title, text: true),
     field('训练日名称（如周一）', day, text: true),
     ExpansionTile(
       title: const Text('编辑该训练日的目标与训练法'),
@@ -503,9 +742,7 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
                       final original =
                           dayMetadata[e['day']] ??
                           Map<String, dynamic>.from(
-                            ((aiDraft ?? widget.currentPlan)?['days']
-                                            as List? ??
-                                        [])
+                            (editorSource?['days'] as List? ?? [])
                                     .where((d) => d['name'] == e['day'])
                                     .firstOrNull ??
                                 {},
@@ -542,17 +779,21 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
           ],
         ),
       ),
-    OutlinedButton(
-      onPressed: busy
-          ? null
-          : () => run(() async {
-              final result = await widget.post('/plans/assess', payload());
-              if (mounted) {
-                setState(() => assessment = Map<String, dynamic>.from(result));
-              }
-            }),
-      child: const Text('仅评估草稿'),
-    ),
+    groupEditor(),
+    if (widget.futureWeek == null)
+      OutlinedButton(
+        onPressed: busy
+            ? null
+            : () => run(() async {
+                final result = await widget.post('/plans/assess', payload());
+                if (mounted) {
+                  setState(
+                    () => assessment = Map<String, dynamic>.from(result),
+                  );
+                }
+              }),
+        child: const Text('仅评估草稿'),
+      ),
     if (!widget.compact) confirmButton(),
     if (assessment != null) ...[
       Text(assessment!['note']),
@@ -570,7 +811,31 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
   ];
 
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) {
+    if (widget.futureWeek case final week?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            phaseLabel(week['phase']),
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          Text('${week['purpose']}'),
+          InfoStrip(
+            "只保存第${week['week']}周的改动。当前目标、其他周和历史训练保持原版本。",
+            icon: Icons.calendar_month_outlined,
+          ),
+          if (week['phase'] == 'deload') const Text('恢复周保留原动作，负重与组次可下调。'),
+          if (busy) const LinearProgressIndicator(),
+          ...editorControls(),
+          if (message != null) Text(message!),
+        ],
+      );
+    }
+    return _planEditor(context);
+  }
+
+  Widget _planEditor(BuildContext context) => Card(
     child: Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -581,6 +846,7 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
             '先在画像补齐胸、背、腿力量参考，再结合训练日、目标与器械生成具体负重建议。点击生成会将画像、力量参考及RM发送到已配置的模型，并替换未保存草稿。',
           ),
           const SizedBox(height: 12),
+          if (widget.exerciseDetails.isNotEmpty) generationFilters(),
           if (widget.onCompleteProfile != null)
             TextButton.icon(
               onPressed: busy ? null : widget.onCompleteProfile,
@@ -661,8 +927,57 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
               onPressed: busy
                   ? null
                   : () => setState(() => editingCurrent = !editingCurrent),
-              icon: const Icon(Icons.edit_outlined),
-              label: const Text('修改当前计划'),
+              icon: Icon(
+                editingCurrent ? Icons.expand_less : Icons.edit_outlined,
+              ),
+              label: Text(editingCurrent ? '收起当前计划编辑' : '修改当前计划'),
+            ),
+          if (widget.currentPlan != null &&
+              widget.compact &&
+              aiDraft == null &&
+              widget.currentPlan!['cycle_complete'] != true &&
+              (widget.currentPlan!['cycle_schedule'] as List? ?? []).any(
+                (week) =>
+                    week['week'] > (widget.currentPlan!['cycle_week'] ?? 1),
+              ))
+            ExpansionTile(
+              title: const Text('编辑未来周'),
+              subtitle: const Text('选择要修改的周次，其他周保持原样'),
+              children: [
+                for (final week in widget.currentPlan!['cycle_schedule'] ?? [])
+                  if ((week['week'] as int) >
+                      (widget.currentPlan!['cycle_week'] as int? ?? 1))
+                    ListTile(
+                      title: Text(
+                        '第${week['week']}周 · ${phaseLabel(week['phase'])}',
+                      ),
+                      subtitle: Text('${week['purpose']}'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (routeContext) => Scaffold(
+                            appBar: AppBar(title: Text('编辑第${week['week']}周')),
+                            body: AppContent(
+                              maxWidth: 720,
+                              child: UserPlanEditor(
+                                post: widget.post,
+                                onSaved: () async {
+                                  await widget.onSaved();
+                                  if (routeContext.mounted) {
+                                    Navigator.of(routeContext).pop();
+                                  }
+                                },
+                                currentPlan: widget.currentPlan,
+                                futureWeek: Map<String, dynamic>.from(week),
+                                exercises: widget.exercises,
+                                exerciseDetails: widget.exerciseDetails,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
             ),
           if (!widget.compact || aiDraft != null || editingCurrent) ...[
             if (editingCurrent && aiDraft == null && widget.currentPlan != null)

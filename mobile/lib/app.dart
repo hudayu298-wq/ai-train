@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:http_parser/http_parser.dart';
 
 import 'live/live_session.dart';
+import 'live/bar_path_page.dart';
 import 'live/motion_replay_page.dart';
 import 'user_plan_editor.dart';
 import 'training_plan_overview.dart';
@@ -30,9 +31,13 @@ import 'auth/session.dart';
 import 'auth/auth_gate.dart';
 import 'auth/account_page.dart';
 import 'health_data_page.dart';
+import 'online_coaching_page.dart';
 import 'research_page.dart';
 import 'knowledge_page.dart';
 import 'nutrition_guidance_page.dart';
+import 'meal_draft.dart';
+import 'recipe_book.dart';
+import 'api_failure.dart';
 import 'mobility_page.dart';
 
 class LiftLab extends StatelessWidget {
@@ -41,7 +46,7 @@ class LiftLab extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: '练伴',
     debugShowCheckedModeBanner: false,
-    theme: buildAppTheme(),
+    theme: buildAppTheme(reduceMotion: MediaQuery.disableAnimationsOf(context)),
     home: const AuthGate(),
   );
 }
@@ -70,8 +75,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int petReminderRevision = 0;
   String? petReminderText;
   Timer? nutritionTimer;
+  int nutritionSequence = 0;
+  int refreshSequence = 0;
+  int appliedRefresh = 0;
+  int appliedProfile = 0;
+  bool hidden = false;
+  bool rechecking = false;
+  String? privacyRevision;
   late final coachReminders = CoachReminders(ownerId: authSession.user?['id']);
+  final mealDraft = MealDraft();
   String mealType = 'breakfast';
+  List<dynamic> mealPhotoItems = [];
+  String? mealPhotoMessage;
   String portionSource = 'unknown';
   static const mealTypes = {
     'breakfast': '早餐',
@@ -128,7 +143,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     };
     unawaited(coachReminders.initialize());
     nutritionTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (!busy && catalog != null) unawaited(refreshNutrition());
+      if (!hidden && !busy && catalog != null) unawaited(refreshNutrition());
     });
     initialize();
   }
@@ -169,25 +184,97 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }),
       );
     }
-    if (state == AppLifecycleState.resumed && !busy && catalog != null) {
-      unawaited(refreshNutrition());
+    if (!hidden &&
+        (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused)) {
+      hidden = true;
+      if (catalog != null) {
+        setState(() {
+          rechecking = true;
+          privateViewEpoch++;
+          nutritionSequence++;
+        });
+      }
+    } else if (state == AppLifecycleState.resumed && hidden) {
+      hidden = false;
+      if (catalog != null) {
+        unawaited(
+          refresh().catchError((Object e) {
+            if (mounted && !hidden && rechecking) {
+              setState(() => error = '恢复连接后请刷新资料。$e');
+            }
+          }),
+        );
+      }
+    }
+  }
+
+  void clearDerivedViews() {
+    privateViewEpoch++;
+    nutritionSequence++;
+    plans = [];
+    training = [];
+    workouts = [];
+    meals = [];
+    nutrition = null;
+    media = [];
+    rmRecords = [];
+    if (coachProfile != null) {
+      coachProfile = {
+        ...coachProfile!,
+        'training_memory': <String, dynamic>{},
+        'health_context': <String, dynamic>{},
+        'strength_records': [],
+      };
+    }
+  }
+
+  Future<void> persistMeal() async {
+    try {
+      await mealDraft.persist(mealType, privacyRevision);
+    } catch (_) {
+      if (mounted) notify('设备安全存储不可用，草稿仅在本次打开期间保留');
+    }
+  }
+
+  void changeMeal(VoidCallback update) {
+    setState(update);
+    unawaited(persistMeal());
+  }
+
+  void applyNutrition(Map<String, dynamic> result) {
+    nutrition = result;
+    meals = result['records'];
+    if (mealDraft.savedIn(meals)) {
+      mealDraft.clear();
+      grams.clear();
+      portionSource = 'unknown';
+      error = null;
+      unawaited(persistMeal());
+      notify('已在日记中核对到上次保存的饮食');
     }
   }
 
   Future<void> refreshNutrition() async {
+    final sequence = ++nutritionSequence;
     final epoch = privateViewEpoch;
     try {
       final result = Map<String, dynamic>.from(
         await request('/nutrition/today'),
       );
-      if (mounted && epoch == privateViewEpoch) {
+      if (mounted &&
+          !hidden &&
+          epoch == privateViewEpoch &&
+          sequence == nutritionSequence) {
         setState(() {
-          nutrition = result;
-          meals = result['records'];
+          applyNutrition(result);
         });
       }
     } catch (e) {
-      if (mounted && epoch == privateViewEpoch) {
+      if (mounted &&
+          !hidden &&
+          epoch == privateViewEpoch &&
+          sequence == nutritionSequence) {
         setState(() => error = '当天饮食刷新失败：$e');
       }
     }
@@ -232,9 +319,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               .timeout(
                 Duration(
                   seconds:
-                      path == '/plans/generate' ||
+                      path.startsWith('/plans/generate') ||
                           path.startsWith('/agent/runs') ||
                           path == '/movement/analyze' ||
+                          path == '/nutrition/meal-photo/analyze' ||
                           path == '/coach/messages' ||
                           path.endsWith('/review') ||
                           path.endsWith('/progression')
@@ -245,9 +333,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ).timeout(
           Duration(
             seconds:
-                path == '/plans/generate' ||
+                path.startsWith('/plans/generate') ||
                     path.startsWith('/agent/runs') ||
                     path == '/movement/analyze' ||
+                    path == '/nutrition/meal-photo/analyze' ||
                     path == '/coach/messages' ||
                     path.endsWith('/review') ||
                     path.endsWith('/progression')
@@ -255,13 +344,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 : 20,
           ),
         );
-    final result = jsonDecode(response.body);
+    final dynamic result;
+    try {
+      result = jsonDecode(response.body);
+    } on FormatException {
+      throw ApiFailure(response.statusCode, '服务响应异常，请稍后重试');
+    }
     if (response.statusCode >= 400) {
-      throw Exception(
-        result['detail'] is String ? result['detail'] : '输入不符合要求，请检查数值范围',
+      throw ApiFailure(
+        response.statusCode,
+        result is Map && result['detail'] is String
+            ? result['detail']
+            : '请求失败，请检查输入或稍后重试',
       );
     }
     final privateMutation =
+        (['PATCH', 'DELETE'].contains(method) &&
+            path.startsWith('/coach/memories/')) ||
         (method == 'DELETE' &&
             RegExp(r'^/(health-data|mobility|workouts|training|meals)(/|$)')
                 .hasMatch(path)) ||
@@ -271,19 +370,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 path == '/nutrition-guidance/settings'));
     if (mounted && privateMutation) {
       setState(() {
-        privateViewEpoch++;
+        clearDerivedViews();
         chatRefreshToken++;
-        plans = [];
-        training = [];
-        workouts = [];
-        meals = [];
-        nutrition = null;
-        if (coachProfile != null) {
-          coachProfile = {
-            ...coachProfile!,
-            'training_memory': <String, dynamic>{},
-          };
-        }
       });
       unawaited(
         refresh().catchError((Object e) {
@@ -325,6 +413,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await loadCoachProfile();
     chatRefreshToken++;
     await refresh();
+    if (mounted && nutrition != null && !mealDraft.restored) {
+      try {
+        final previous = privacyRevision;
+        final type = await mealDraft.restore(mealDay, previous, meals);
+        if (previous != privacyRevision ||
+            mealDraft.day != null && mealDraft.day != nutrition?['day']) {
+          mealDraft.clear();
+          await persistMeal();
+        } else if (mounted && type != null) {
+          setState(() => mealType = type);
+          notify('已恢复当天饮食草稿，请在饮食页核对。');
+        }
+      } catch (_) {
+        if (mounted) notify('未能恢复饮食草稿，请先核对当日日记');
+      }
+    }
     if (!onboardingChecked) {
       final setup = await request('/onboarding');
       onboardingChecked = true;
@@ -355,13 +459,31 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  void syncPrivacyRevision(String? next) {
+    final changed =
+        privacyRevision != null && next != null && privacyRevision != next;
+    privacyRevision = next;
+    if (changed) {
+      mealDraft.clear();
+      mealPhotoItems = [];
+      mealPhotoMessage = null;
+      unawaited(persistMeal());
+      chatRefreshToken++;
+    }
+  }
+
   Future<void> loadCoachProfile() async {
+    final version = ++refreshSequence;
     final epoch = privateViewEpoch;
     final result = Map<String, dynamic>.from(await request('/coach/profile'));
-    if (!mounted || epoch != privateViewEpoch) return;
+    if (!mounted || epoch != privateViewEpoch || version < appliedProfile) {
+      return;
+    }
+    appliedProfile = version;
     final p = result['facts'] as Map;
     setState(() {
       coachProfile = result;
+      syncPrivacyRevision(result['privacy_revision'] as String?);
       for (final e in {
         'age': age,
         'height_cm': height,
@@ -388,6 +510,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> refresh() async {
+    final version = ++refreshSequence;
+    final sequence = ++nutritionSequence;
     final epoch = privateViewEpoch;
     final result = await Future.wait([
       request('/plans'),
@@ -398,16 +522,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       request('/workouts'),
       request('/coach/profile'),
     ]);
-    if (!mounted || epoch != privateViewEpoch) return;
+    if (!mounted ||
+        hidden ||
+        epoch != privateViewEpoch ||
+        version < appliedRefresh) {
+      return;
+    }
+    appliedRefresh = version;
     setState(() {
+      rechecking = false;
       plans = result[0];
       training = result[1];
-      nutrition = Map<String, dynamic>.from(result[2]);
-      meals = nutrition!['records'];
+      if (sequence == nutritionSequence) {
+        applyNutrition(Map<String, dynamic>.from(result[2]));
+      }
       media = result[3];
       rmRecords = result[4];
       workouts = result[5] is Map ? (result[5]['items'] as List? ?? []) : [];
-      coachProfile = Map<String, dynamic>.from(result[6]);
+      if (version >= appliedProfile) {
+        appliedProfile = version;
+        syncPrivacyRevision(result[6]['privacy_revision'] as String?);
+        coachProfile = Map<String, dynamic>.from(result[6]);
+      }
     });
   }
 
@@ -451,6 +587,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         onSelect: (kind, entry) => setState(() {
           if (kind == 'foods') {
             food = entry['id'];
+            portionSource = 'unknown';
             tab = 3;
           } else {
             exercise = entry['id'];
@@ -526,10 +663,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            header: true,
-            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-          ),
+          SectionHeading(title),
           const SizedBox(height: 16),
           ...children,
         ],
@@ -567,6 +701,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         '第 ${p['cycle_week'] ?? 1} / ${p['cycle_weeks'] ?? 4} 周 · 每周 ${(p['days'] as List).length} 次 · 版本 ${p['version'] ?? 1}',
         style: const TextStyle(color: AppColors.muted),
       ),
+      if (p['cycle_week'] is int &&
+          p['cycle_weeks'] is int &&
+          p['cycle_week'] > 0 &&
+          p['cycle_week'] <= p['cycle_weeks'] &&
+          p['cycle_weeks'] <= 24 &&
+          p['cycle_complete'] != true) ...[
+        const SizedBox(height: 10),
+        StepPosition(
+          step: p['cycle_week'],
+          total: p['cycle_weeks'],
+          label: '当前第 ${p['cycle_week']} 周',
+        ),
+      ],
       if (p['cycle_complete'] == true)
         const Padding(
           padding: EdgeInsets.only(top: 12),
@@ -587,7 +734,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       for (final warning in p['risk_warnings'] ?? [])
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: Text('风险提示：$warning'),
+          child: InfoStrip(
+            '风险提示：$warning',
+            warning: true,
+            icon: Icons.warning_amber,
+          ),
         ),
       const SizedBox(height: 16),
       TrainingPlanOverview(
@@ -631,29 +782,35 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       panel('我的用户画像', [
-        TextButton.icon(
-          icon: const Icon(Icons.history),
-          label: const Text('查看教练记忆'),
-          onPressed: () async {
-            await Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => CoachMemoryPage(
-                  request: (path, method, body) =>
-                      request(path, method: method, body: body),
-                ),
-              ),
-            );
-            if (mounted) {
-              await loadCoachProfile();
-              await refresh();
-            }
-          },
+        Wrap(
+          spacing: 12,
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.history),
+              label: const Text('查看教练记忆'),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => CoachMemoryPage(
+                      request: (path, method, body) =>
+                          request(path, method: method, body: body),
+                    ),
+                  ),
+                );
+                if (mounted) {
+                  await loadCoachProfile();
+                  await refresh();
+                }
+              },
+            ),
+            TextButton.icon(
+              onPressed: openOnboarding,
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('重新配置画像并生成计划'),
+            ),
+          ],
         ),
-        TextButton.icon(
-          onPressed: openOnboarding,
-          icon: const Icon(Icons.auto_awesome),
-          label: const Text('重新配置画像并生成计划'),
-        ),
+        const Divider(),
         if (coachProfile != null)
           ProfileSetup(
             key: ValueKey(jsonEncode(coachProfile!['facts'])),
@@ -807,7 +964,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       planPanel(),
       UserPlanEditor(
         key: ValueKey(
-          'current-plan-${plans.isEmpty ? 'none' : plans.first['id']}',
+          'current-plan-${plans.isEmpty ? 'none' : plans.first['id']}-$privacyRevision',
         ),
         compact: true,
         onCompleteProfile: () => setState(() => tab = 1),
@@ -830,8 +987,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget historyPage() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      panel('训练记录与复盘', [
+      panel('记录新训练', [
         const Text('每次训练完成后确认实际组次与感受，私教会据此了解你的表现并给出下次建议。'),
+        const SizedBox(height: 16),
         FilledButton.icon(
           onPressed: () => openWorkoutLog(),
           icon: const Icon(Icons.task_alt),
@@ -841,7 +999,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       panel(
         '训练历史',
         workouts.isEmpty
-            ? [const Text('还没有确认的训练记录')]
+            ? [const InfoStrip('还没有确认的训练记录', icon: Icons.history)]
             : [
                 for (final w in workouts)
                   ExpansionTile(
@@ -893,6 +1051,135 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ),
     ],
   );
+  String get mealDay {
+    final day = nutrition?['day'];
+    if (day is! String) throw Exception('请先刷新当天饮食');
+    return day;
+  }
+
+  MealPart currentPart() {
+    final entry = (catalog?['foods'] as List? ?? [])
+        .where((e) => e['id'] == food)
+        .firstOrNull;
+    if (entry == null) throw Exception('请选择食物');
+    final weight = number(grams);
+    if (weight <= 0 || weight > 3000) {
+      throw Exception('每项可食重量应大于 0 且不超过 3000 克');
+    }
+    return MealPart(food, entry['name'], weight, portionSource);
+  }
+
+  Future<void> editPart(MealPart part) async {
+    final form = GlobalKey<FormState>();
+    var amount = part.grams;
+    var source = part.source;
+    final updated = await showDialog<MealPart>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(part.name),
+        content: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  initialValue: '${part.grams}',
+                  decoration: const InputDecoration(labelText: '可食重量 / g'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  validator: (text) {
+                    final value = double.tryParse(text ?? '');
+                    if (value == null ||
+                        !value.isFinite ||
+                        value <= 0 ||
+                        value > 3000) {
+                      return '请输入大于 0 且不超过 3000 的克重';
+                    }
+                    amount = value;
+                    return null;
+                  },
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: source,
+                  decoration: const InputDecoration(labelText: '份量来源'),
+                  items: [
+                    for (final label in portionLabels.entries)
+                      DropdownMenuItem(
+                        value: label.key,
+                        child: Text(label.value),
+                      ),
+                  ],
+                  onChanged: (value) => source = value ?? source,
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(
+                  context,
+                  MealPart(part.id, part.name, amount, source),
+                );
+              }
+            },
+            child: const Text('更新草稿'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || updated == null) return;
+    final index = mealDraft.parts.indexOf(part);
+    if (index >= 0) changeMeal(() => mealDraft.parts[index] = updated);
+  }
+
+  Future<void> saveMeal() async {
+    if (mealDraft.pending == null) {
+      mealDraft.prepare(
+        mealDay,
+        mealType,
+        single: mealDraft.parts.isEmpty ? currentPart() : null,
+      );
+    }
+    final body = mealDraft.pending!;
+    await persistMeal();
+    if (!mounted || !identical(mealDraft.pending, body)) return;
+    try {
+      await request(
+        body.containsKey('items') ? '/meals/batch' : '/meals',
+        method: 'POST',
+        body: body,
+      );
+    } on ApiFailure catch (e) {
+      if (e.status >= 400 && e.status < 500 && e.status != 408) {
+        mealDraft.pending = null;
+        await persistMeal();
+      }
+      if (mealDraft.pending == null) await refreshNutrition();
+      rethrow;
+    } catch (_) {
+      if (mounted) unawaited(refreshNutrition());
+      rethrow;
+    }
+    if (!mounted || !identical(body, mealDraft.pending)) return;
+    setState(() {
+      mealDraft.clear();
+      grams.clear();
+      portionSource = 'unknown';
+    });
+    await persistMeal();
+    notify('饮食已记录');
+    await refreshNutrition();
+  }
+
   Widget nutritionPage() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -937,7 +1224,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             });
           },
         ),
-        Text(nutrition?['interpretation'] ?? '未确认完整度时，不能据此判断全天摄入不足。'),
+        InfoStrip(
+          nutrition?['interpretation'] ?? '未确认完整度时，不能据此判断全天摄入不足。',
+          icon: Icons.edit_note,
+        ),
         if (nutrition?['target_status'] != 'ready')
           Text(
             nutrition?['target_status'] == 'stale'
@@ -966,38 +1256,230 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ]),
       panel('记录当天这一餐', [
         const Text('营养按每100克可食部分计算，请核对生熟状态与来源。品牌食品可按包装标签新增。'),
+        const SizedBox(height: 12),
         OutlinedButton.icon(
-          onPressed: () => openLibrary(kind: 'foods'),
+          onPressed: busy || mealDraft.pending != null
+              ? null
+              : () => openLibrary(kind: 'foods'),
           icon: const Icon(Icons.search),
           label: const Text('打开食物库'),
         ),
-        select('餐次', mealType, mealTypes, (v) => mealType = v),
-        select('食物', food, {
-          for (final f in catalog?['foods'] ?? []) '${f['id']}': '${f['name']}',
-        }, (v) => food = v),
-        field('可食重量 / g', grams),
-        select('份量来源', portionSource, {
-          'unknown': '未注明',
-          'weighed': '厨房秤称重',
-          'estimated': '自行估算',
-          'label': '包装标签',
-        }, (v) => portionSource = v),
-        action('保存饮食', () async {
-          await request(
-            '/meals',
-            method: 'POST',
-            body: {
-              'food_id': food,
-              'grams': number(grams),
-              'meal_type': mealType,
-              'portion_source': portionSource,
+        OutlinedButton.icon(
+          icon: const Icon(Icons.qr_code),
+          label: const Text('录入包装标签'),
+          onPressed: busy || mealDraft.pending != null
+              ? null
+              : () => perform(() async {
+                  final id = await Navigator.of(context).push<String>(
+                    MaterialPageRoute(
+                      builder: (_) => LabelForm(
+                        request: (p, m, b) => request(p, method: m, body: b),
+                      ),
+                    ),
+                  );
+                  if (id == null || !mounted) return;
+                  await refreshCatalog();
+                  if (mounted &&
+                      (catalog!['foods'] as List).any((e) => e['id'] == id)) {
+                    setState(() {
+                      food = id;
+                      grams.clear();
+                      portionSource = 'unknown';
+                    });
+                  }
+                }),
+        ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.menu_book_outlined),
+          label: const Text('我的配方与餐具份量'),
+          onPressed: busy || mealDraft.pending != null
+              ? null
+              : () => perform(() async {
+                  final today = mealDay;
+                  final items = await Navigator.of(context)
+                      .push<List<MealPart>>(
+                        MaterialPageRoute(
+                          builder: (_) => RecipeBook(
+                            request: (p, m, b) =>
+                                request(p, method: m, body: b),
+                            parts: List.of(mealDraft.parts),
+                            foods: {
+                              for (final f in catalog?['foods'] ?? [])
+                                f['id']: f['name'],
+                            },
+                          ),
+                        ),
+                      );
+                  if (!mounted || items == null) return;
+                  if (today != mealDay) throw Exception('日期已变化，请重新核对');
+                  if (items.length + mealDraft.parts.length > 20) {
+                    throw Exception('合并后超过 20 项，未加入草稿');
+                  }
+                  for (final part in items) {
+                    mealDraft.add(part, today);
+                  }
+                  await persistMeal();
+                }),
+        ),
+        if (mealDraft.pending != null) ...[
+          Text(
+            '${mealDraft.pending!['day']} · ${mealTypes[mealDraft.pending!['meal_type']]}',
+          ),
+          for (final part
+              in mealDraft.pending!['items'] ?? [mealDraft.pending!])
+            Text(
+              "${(catalog?['foods'] as List? ?? []).where((f) => f['id'] == part['food_id']).firstOrNull?['name'] ?? part['food_id']} · ${part['grams']} g",
+            ),
+          const InfoStrip(
+            '上次保存结果未知。请先核对日记，重试会沿用原来的内容和编号。',
+            icon: Icons.sync_problem,
+          ),
+          action('重试上次保存', saveMeal),
+          TextButton(
+            onPressed: busy ? null : () => perform(refreshNutrition),
+            child: const Text('刷新当天日记'),
+          ),
+          TextButton(
+            onPressed: busy
+                ? null
+                : () => changeMeal(() => mealDraft.pending = null),
+            child: const Text('已核对，结束重试'),
+          ),
+        ] else ...[
+          select('餐次', mealType, mealTypes, (v) {
+            mealType = v;
+            unawaited(persistMeal());
+          }),
+          select(
+            '食物',
+            food,
+            {
+              for (final f in catalog?['foods'] ?? [])
+                '${f['id']}': '${f['name']}',
             },
-          );
-          await refresh();
-          notify('饮食已记录');
-        }),
-        action('上传餐食照片', () => upload('meal')),
-        const Text('照片仅保存，识别尚未接入。支持 JPG/PNG，最大10MB。'),
+            (v) {
+              food = v;
+              portionSource = 'unknown';
+            },
+          ),
+          field('可食重量 / g', grams),
+          if ((((catalog?['foods'] as List? ?? [])
+                          .where((e) => e['id'] == food)
+                          .firstOrNull)?['portion_options']
+                      as List? ??
+                  [])
+              .isNotEmpty)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('参考份量 · USDA'),
+              subtitle: const Text('按相应食物的来源规格换算，填入克重后仍可修改。'),
+              children: [
+                for (final portion in (catalog!['foods'] as List).firstWhere(
+                  (e) => e['id'] == food,
+                )['portion_options'])
+                  ListTile(
+                    title: Text('${portion['label']} · ${portion['grams']} g'),
+                    trailing: const Icon(Icons.north_west, size: 18),
+                    subtitle: Text('${portion['source_measure']} · 可食部分参考'),
+                    onTap: busy
+                        ? null
+                        : () => setState(() {
+                            grams.text = '${portion['grams']}';
+                            portionSource = 'estimated';
+                          }),
+                  ),
+              ],
+            ),
+          select(
+            '份量来源',
+            portionSource,
+            portionLabels,
+            (v) => portionSource = v,
+          ),
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () => perform(() async {
+                    final part = currentPart();
+                    mealDraft.add(part, mealDay);
+                    unawaited(persistMeal());
+                    grams.clear();
+                    portionSource = 'unknown';
+                  }),
+            icon: const Icon(Icons.playlist_add),
+            label: const Text('加入这餐，继续选食物'),
+          ),
+          if (mealDraft.parts.isNotEmpty) ...[
+            Text('待确认 · ${mealTypes[mealType]} · ${mealDraft.day}'),
+            for (final p in mealDraft.parts)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('${p.name} · ${p.grams} g'),
+                subtitle: Text(portionLabels[p.source] ?? '未注明'),
+                leading: IconButton(
+                  tooltip: '修改份量',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: busy ? null : () => editPart(p),
+                ),
+                trailing: IconButton(
+                  tooltip: '移除',
+                  icon: const Icon(Icons.close),
+                  onPressed: busy
+                      ? null
+                      : () => changeMeal(() => mealDraft.parts.remove(p)),
+                ),
+              ),
+            const Text('仅保存上方清单。表单中的新食物需先加入这餐。'),
+            TextButton(
+              onPressed: busy ? null : () => changeMeal(mealDraft.clear),
+              child: const Text('清空这餐草稿'),
+            ),
+          ],
+          action(
+            mealDraft.parts.isEmpty
+                ? '保存饮食'
+                : '确认保存清单（${mealDraft.parts.length} 项）',
+            saveMeal,
+          ),
+        ],
+        OutlinedButton.icon(
+          onPressed: busy || mealDraft.pending != null
+              ? null
+              : () => perform(analyzeMealPhoto),
+          icon: const Icon(Icons.add_a_photo_outlined),
+          label: const Text('识别餐食照片'),
+        ),
+        if (mealPhotoMessage != null) Text(mealPhotoMessage!),
+        for (final item in mealPhotoItems)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              '${item['label']} · ${item['catalog_name'] ?? '需手动选择食物'}',
+            ),
+            subtitle: Text(
+              '${item['estimated_grams'] == null ? '份量待填写' : '估计 ${item['estimated_grams']} g'}'
+              ' · ${item['confidence'] == 'medium' ? '中等把握' : '把握较低'}\n${item['uncertainty']}',
+            ),
+            trailing: item['food_id'] == null
+                ? null
+                : TextButton(
+                    onPressed: busy || mealDraft.pending != null
+                        ? null
+                        : () => fillMealPhoto(item),
+                    child: const Text('填入'),
+                  ),
+            onTap: item['food_id'] != null || busy || mealDraft.pending != null
+                ? null
+                : () => fillMealPhoto(item),
+          ),
+        if (mealPhotoItems.isNotEmpty)
+          TextButton(
+            onPressed: () => setState(() {
+              mealPhotoItems = [];
+              mealPhotoMessage = null;
+            }),
+            child: const Text('关闭餐照候选'),
+          ),
       ]),
       for (final group in nutrition?['groups'] ?? [])
         panel('${group['label']} · ${group['totals']['kcal']} kcal', [
@@ -1041,9 +1523,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 12, color: AppColors.muted),
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(fontSize: 13, color: AppColors.muted),
+              ),
+              if (target != null && metric['percent'] != null)
+                Text(
+                  '${(ratio * 100).round()}%',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: excess > 0
+                        ? const Color(0xff914410)
+                        : AppColors.primary,
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 4),
           Text(
@@ -1061,7 +1560,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           if (target != null) ...[
             LinearProgressIndicator(
               value: ratio.clamp(0.0, 1.0),
-              minHeight: 4,
+              minHeight: 6,
+              semanticsLabel:
+                  "$label 已记录 ${metric['consumed']} $unit，目标 $target $unit",
+              backgroundColor: const Color(0xffd9dfe8),
               color: excess > 0 ? Colors.orange.shade700 : null,
             ),
             const SizedBox(height: 6),
@@ -1090,7 +1592,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       ]),
       panel('实时动作训练', [
-        const Text('支架取景 → 侧面角度确认 → 耳机测试 → 实时姿态计次与语音提示。'),
+        const InfoStrip(
+          '支架取景 → 侧面角度确认 → 耳机测试 → 实时姿态计次与语音提示。',
+          icon: Icons.videocam_outlined,
+        ),
+        const SizedBox(height: 12),
         select('实时检测动作', liveExercise, {
           for (final e in catalog?['exercises'] ?? [])
             if (e['realtime_supported'] == true) e['id']: e['name'],
@@ -1137,10 +1643,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           icon: const Icon(Icons.fact_check_outlined),
           label: const Text('证据回放与双人标注'),
         ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const BarPathPage())),
+          icon: const Icon(Icons.timeline),
+          label: const Text('本地截图 · 杠铃轨迹标注'),
+        ),
+        const SizedBox(height: 12),
         const Text('实时姿态检测支持 Android / iOS；Web 可运行本地证据回放。计次和节奏规则仍需真机与教练验证。'),
+        const SizedBox(height: 12),
         const Text('请采取保护措施，不要为了录像尝试更大重量。'),
         action('上传训练录像', () => upload('video', exerciseId: liveExercise)),
-        const Text('支持 MP4/MOV，最大100MB。'),
+        const SizedBox(height: 6),
+        const Text(
+          '支持 MP4/MOV，最大100MB。',
+          style: TextStyle(fontSize: 12, color: AppColors.muted),
+        ),
       ]),
       panel(
         '上传记录',
@@ -1195,6 +1715,77 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     notify(result['message']);
   }
 
+  Future<void> analyzeMealPhoto() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['jpg', 'jpeg', 'png'],
+      withData: true,
+    );
+    if (picked == null || !mounted) return;
+    final file = picked.files.single;
+    if (file.bytes == null || file.size > 2 * 1024 * 1024) {
+      throw Exception('请选择 2 MB 内的 JPG 或 PNG。');
+    }
+    final consent = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('发送照片识别？'),
+        content: const Text('本次照片会发给已配置的视觉服务。结果只用于核对食物和份量，确认保存饮食后才计入日记。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('发送并识别'),
+          ),
+        ],
+      ),
+    );
+    if (consent != true || !mounted) return;
+    setState(() {
+      mealPhotoItems = [];
+      mealPhotoMessage = null;
+    });
+    final result = await request(
+      '/nutrition/meal-photo/analyze',
+      method: 'POST',
+      body: {
+        'image_base64': base64Encode(file.bytes!),
+        'consent_to_send': true,
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      mealPhotoItems = (result['items'] as List?) ?? [];
+      mealPhotoMessage = result['message'];
+    });
+  }
+
+  void fillMealPhoto(Map item) {
+    final id = item['food_id'];
+    final matched = (catalog?['foods'] as List? ?? []).any(
+      (entry) => entry['id'] == id,
+    );
+    setState(() {
+      if (matched) {
+        food = id;
+        grams.text = item['estimated_grams'] == null
+            ? ''
+            : '${item['estimated_grams']}';
+      } else {
+        grams.clear();
+      }
+      portionSource = 'estimated';
+    });
+    if (!matched) {
+      openLibrary(kind: 'foods');
+    } else {
+      notify('已填入表单。请核对食物、克重和餐次，再保存饮食。');
+    }
+  }
+
   static const pageTitles = [
     'AI 私教',
     '我',
@@ -1206,8 +1797,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   ];
 
   void navigate(int destination) {
+    if (destination != tab) FocusManager.instance.primaryFocus?.unfocus();
     closeNavigation();
-    setState(() => tab = destination);
+    if (destination != tab) setState(() => tab = destination);
   }
 
   void closeNavigation() {
@@ -1321,11 +1913,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           (5, Icons.notifications_outlined, '私教提醒'),
         ])
           ListTile(
-            leading: Icon(item.$2, size: 20),
+            leading: Icon(
+              item.$2,
+              size: 20,
+              color: tab == item.$1 ? AppColors.primary : AppColors.muted,
+            ),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(6),
             ),
-            title: Text(item.$3),
+            title: Text(
+              item.$3,
+              style: TextStyle(
+                fontWeight: tab == item.$1 ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
             selected: tab == item.$1,
             selectedTileColor: AppColors.selected,
             onTap: () => navigate(item.$1),
@@ -1361,6 +1962,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               MaterialPageRoute<void>(
                 builder: (_) => MobilityPage(
                   request: (p, m, b) => request(p, method: m, body: b),
+                ),
+              ),
+            );
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.people_outline),
+          title: const Text('线上私教'),
+          onTap: () {
+            closeNavigation();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => OnlineCoachingPage(
+                  request: (p, m, b) => request(p, method: m, body: b),
+                  admin: authSession.user?['role'] == 'admin',
                 ),
               ),
             );
@@ -1523,7 +2139,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               child: Column(
                 children: [
                   if (wide) desktopHeader(),
-                  if (busy) const LinearProgressIndicator(),
+                  BusyLine(active: busy),
                   if (error != null)
                     MaterialBanner(
                       content: Text(error!),
@@ -1535,57 +2151,90 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       ],
                     ),
                   Expanded(
-                    child: IndexedStack(
-                      index: tab,
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        TickerMode(
-                          enabled: tab == 0,
-                          child: CoachChat(
-                            request: (path, method, body) =>
-                                request(path, method: method, body: body),
-                            onProfileChanged: profileFromChat,
-                            refreshToken: chatRefreshToken,
-                            coachName: coachReminders.settings.coachName,
-                            coachId: coachReminders.settings.coachId,
-                            onChooseCoach: chooseCoach,
-                            reminderText: petReminderText,
-                            reminderRevision: petReminderRevision,
-                          ),
-                        ),
-                        for (final page in [
-                          profilePage,
-                          trainingPage,
-                          nutritionPage,
-                          analysisPage,
-                        ])
-                          AppContent(
-                            maxWidth: page == profilePage ? 800 : 1040,
-                            child: catalog == null ? connectionState() : page(),
-                          ),
-                        SingleChildScrollView(
-                          padding: const EdgeInsets.all(24),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 760),
-                              child: ReminderPage(
-                                service: coachReminders,
-                                sync: syncReminderSettings,
-                                onChooseCoach: chooseCoach,
-                                readSaved: () async =>
-                                    ReminderSettings.fromJson(
-                                      Map<String, dynamic>.from(
-                                        await request('/coach/reminders'),
+                        Offstage(
+                          offstage: rechecking && tab != 0,
+                          child: IndexedStack(
+                            index: tab,
+                            children: [
+                              TickerMode(
+                                enabled: tab == 0,
+                                child: CoachChat(
+                                  request: (path, method, body) =>
+                                      request(path, method: method, body: body),
+                                  onProfileChanged: profileFromChat,
+                                  refreshToken: chatRefreshToken,
+                                  coachName: coachReminders.settings.coachName,
+                                  coachId: coachReminders.settings.coachId,
+                                  onChooseCoach: chooseCoach,
+                                  reminderText: petReminderText,
+                                  reminderRevision: petReminderRevision,
+                                ),
+                              ),
+                              for (final (index, page) in [
+                                profilePage,
+                                trainingPage,
+                                nutritionPage,
+                                analysisPage,
+                              ].indexed)
+                                TickerMode(
+                                  enabled: tab == index + 1,
+                                  child: AppContent(
+                                    maxWidth: page == profilePage ? 800 : 1040,
+                                    child: catalog == null
+                                        ? connectionState()
+                                        : page(),
+                                  ),
+                                ),
+                              TickerMode(
+                                enabled: tab == 5,
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Center(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 760,
+                                      ),
+                                      child: ReminderPage(
+                                        service: coachReminders,
+                                        sync: syncReminderSettings,
+                                        onChooseCoach: chooseCoach,
+                                        readSaved: () async =>
+                                            ReminderSettings.fromJson(
+                                              Map<String, dynamic>.from(
+                                                await request(
+                                                  '/coach/reminders',
+                                                ),
+                                              ),
+                                            ),
                                       ),
                                     ),
+                                  ),
+                                ),
                               ),
-                            ),
+                              TickerMode(
+                                enabled: tab == 6,
+                                child: AppContent(
+                                  child: catalog == null
+                                      ? connectionState()
+                                      : historyPage(),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        AppContent(
-                          child: catalog == null
-                              ? connectionState()
-                              : historyPage(),
-                        ),
+                        if (rechecking && tab != 0)
+                          Center(
+                            child: OutlinedButton.icon(
+                              onPressed: busy || hidden
+                                  ? null
+                                  : () => perform(refresh),
+                              icon: const Icon(Icons.sync),
+                              label: const Text('重新获取当前资料'),
+                            ),
+                          ),
                       ],
                     ),
                   ),

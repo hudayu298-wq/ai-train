@@ -137,7 +137,9 @@ class _CoachPetState extends State<CoachPet>
                   widget.mood == PetMood.cheering ||
                   widget.mood == PetMood.reminding;
               final bounce = upbeat ? -wave.abs() * .035 : wave * .008;
-              final tilt = widget.mood == PetMood.dragging
+              final tilt = !motionEnabled
+                  ? 0.0
+                  : widget.mood == PetMood.dragging
                   ? -.07
                   : widget.mood == PetMood.thinking
                   ? .025
@@ -197,21 +199,34 @@ class CoachPetOverlay extends StatefulWidget {
     required this.onChoose,
     this.mood = PetMood.idle,
     this.message,
+    this.preferCompact = false,
   });
   final String coachId, name;
   final PetMood mood;
   final String? message;
+  final bool preferCompact;
   final VoidCallback onChoose;
   @override
   State<CoachPetOverlay> createState() => _CoachPetOverlayState();
 }
 
 class _CoachPetOverlayState extends State<CoachPetOverlay> {
-  Offset position = const Offset(1, .95);
-  bool collapsed = false, dragging = false, tapped = false;
+  final position = ValueNotifier(const Offset(1, 1));
+  bool? collapsed;
+  bool dragging = false, tapped = false;
   Timer? reaction;
+
+  @override
+  void didUpdateWidget(covariant CoachPetOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.preferCompact != oldWidget.preferCompact && collapsed != true) {
+      collapsed = null;
+    }
+  }
+
   @override
   void dispose() {
+    position.dispose();
     reaction?.cancel();
     super.dispose();
   }
@@ -230,46 +245,76 @@ class _CoachPetOverlayState extends State<CoachPetOverlay> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final compact = collapsed || box.maxHeight < 160 || box.maxWidth < 220;
-      final width = math.min(compact ? 120.0 : 158.0, box.maxWidth);
+      final compact =
+          (collapsed ?? widget.preferCompact) ||
+          box.maxHeight < 160 ||
+          box.maxWidth < 220;
+      final status = compact && widget.preferCompact ? widget.message : null;
+      final width = math.min(
+        compact ? (status == null ? 120.0 : 320.0) : 158.0,
+        box.maxWidth,
+      );
       final height = math.min(compact ? 50.0 : 250.0, box.maxHeight);
       final dx = math.max(0.0, box.maxWidth - width);
       final dy = math.max(0.0, box.maxHeight - height);
       final persona = personaFor(widget.coachId);
-      return Stack(
-        children: [
-          Positioned(
-            left: position.dx.clamp(0, 1) * dx,
-            top: position.dy.clamp(0, 1) * dy,
+      return Align(
+        alignment: Alignment.topLeft,
+        child: ValueListenableBuilder(
+          valueListenable: position,
+          builder: (context, anchor, child) => Transform.translate(
+            offset: Offset(anchor.dx * dx, anchor.dy * dy),
+            child: child,
+          ),
+          child: SizedBox(
             width: width,
             height: height,
             child: GestureDetector(
               key: const ValueKey('draggable-coach-pet'),
               onPanStart: (_) => setState(() => dragging = true),
-              onPanUpdate: (event) => setState(
-                () => position = Offset(
-                  dx == 0 ? 0 : (position.dx + event.delta.dx / dx).clamp(0, 1),
-                  dy == 0 ? 0 : (position.dy + event.delta.dy / dy).clamp(0, 1),
-                ),
-              ),
+              onPanUpdate: (event) {
+                final anchor = position.value;
+                position.value = Offset(
+                  dx == 0
+                      ? anchor.dx
+                      : (anchor.dx + event.delta.dx / dx).clamp(0, 1),
+                  dy == 0
+                      ? anchor.dy
+                      : (anchor.dy + event.delta.dy / dy).clamp(0, 1),
+                );
+              },
               onPanEnd: (_) => setState(() => dragging = false),
               onPanCancel: () => setState(() => dragging = false),
               onTap: greet,
               onLongPress: widget.onChoose,
               child: compact
                   ? Material(
-                      color: AppColors.soft,
+                      color: AppColors.surface,
                       borderRadius: BorderRadius.circular(24),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          CoachPortrait(coachId: widget.coachId, size: 36),
+                          if (width >= 80 && height >= 36) ...[
+                            CoachPortrait(coachId: widget.coachId, size: 36),
+                            const SizedBox(width: 8),
+                          ],
                           Flexible(
                             child: Text(
-                              widget.name,
+                              status ?? widget.name,
+                              maxLines: status == null ? 1 : 2,
+                              style: const TextStyle(fontSize: 12, height: 1.4),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
+                          if (width >= 100)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 6),
+                              child: Icon(
+                                Icons.expand_less,
+                                size: 18,
+                                color: AppColors.muted,
+                              ),
+                            ),
                         ],
                       ),
                     )
@@ -345,7 +390,7 @@ class _CoachPetOverlayState extends State<CoachPetOverlay> {
                     ),
             ),
           ),
-        ],
+        ),
       );
     },
   );

@@ -1,5 +1,5 @@
 """Read-only OFF adapter. Confirmed food choices are owner data, never meals."""
-import math,os,re
+import os,re
 from datetime import datetime,timedelta,timezone
 from typing import Literal
 import httpx
@@ -15,20 +15,27 @@ except ImportError:
 class Confirm(BaseModel):
     model_config=ConfigDict(extra='forbid')
     confirmed:Literal[True]
+    fetched_at: str | None = None
+
+
+def section(obj, key):
+    value = obj.get(key, {})
+    if not isinstance(value, dict):
+        raise HTTPException(502, '外部食品库标签格式异常，请对照包装手工添加')
+    return value
 
 def normalize(product,barcode):
     if product.get('nutrition_data_per')!='100g':
         raise HTTPException(422,'目前只接入明确每100克的营养标签；每份或每100毫升请手工核对录入')
-    n=product.get('nutriments') or {}
-    nutrition=product.get('nutrition') or {}
-    aggregate=nutrition.get('aggregated_set') or {}
-    facts=aggregate.get('nutrients') or {}
+    nutrition=section(product, 'nutrition')
+    aggregate=section(nutrition, 'aggregated_set')
+    facts=section(aggregate, 'nutrients')
+    n=section(product, 'nutriments') if not facts else {}
     if facts:
         if aggregate.get('preparation','as_sold')!='as_sold':
             raise HTTPException(422,'当前只接入售卖状态的每100克标签，不混用冲调后的营养值')
-        n={}
         for nutrient,unit in [('energy-kcal','kcal'),('proteins','g'),('fat','g'),('carbohydrates','g')]:
-            fact=facts.get(nutrient) or {}
+            fact=section(facts, nutrient)
             if fact.get('source') not in ('manufacturer','packaging','label') or fact.get('source_per')!='100g' or fact.get('unit')!=unit or fact.get('modifier'):
                 raise HTTPException(422,'需要来自包装或厂商的明确每100克数据，不采用估算或模糊值')
             n[nutrient+'_100g']=fact.get('value')
@@ -36,7 +43,7 @@ def normalize(product,barcode):
     values={}
     for key,field in keys.items():
         value=n.get(field)
-        if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
+        if isinstance(value,bool) or not isinstance(value,(int,float)) or not 0 <= value <= (900 if key == 'kcal' else 100):
             raise HTTPException(422,'外部标签营养数据不完整，不能用0补齐')
         values[key]=value
     if product.get('code') and str(product['code'])!=barcode:raise HTTPException(502,'来源返回的条码不一致')
@@ -80,11 +87,25 @@ def router(connection):
                 set_={'hits':case((expired,1),else_=d.rate_buckets.c.hits+1),
                       'expires_at':case((expired,end),else_=d.rate_buckets.c.expires_at)},
                 where=or_(expired,d.rate_buckets.c.hits<10)).returning(d.rate_buckets.c.key)).first()
-            if not row:raise HTTPException(429,'外部食品库共享查询额度已满，请一分钟后再试')
+            if not row:raise HTTPException(429,'外部食品库共享查询额度已满，请一分钟后再试',headers={'Retry-After':'60'})
         try:data=await fetch(barcode)
-        except (httpx.HTTPError,ValueError):raise HTTPException(503,'外部食品库暂不可用，请稍后重试或手工添加') from None
+        except httpx.TimeoutException:
+            raise HTTPException(504,'外部食品库查询超时，请稍后重试或手工添加') from None
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise HTTPException(404,'未找到该条码，请核对数字或手工添加') from None
+            if exc.response.status_code == 429:
+                raise HTTPException(429,'外部食品库暂时限制查询，请稍后再试') from None
+            raise HTTPException(503,'外部食品库暂不可用，请稍后重试或手工添加') from None
+        except httpx.HTTPError:
+            raise HTTPException(503,'外部食品库连接失败，请稍后重试或手工添加') from None
+        except ValueError:
+            raise HTTPException(502,'外部食品库返回格式异常') from None
         if not isinstance(data,dict):raise HTTPException(502,'外部食品库返回格式异常')
-        if data.get('status') not in (1,'success') or not isinstance(data.get('product'),dict):raise HTTPException(404,'未找到该条码，请手工核对添加')
+        if data.get('status') in (0, 'failure', 'not_found'):
+            raise HTTPException(404,'未找到该条码，请手工核对添加')
+        if data.get('status') not in (1,'success') or not isinstance(data.get('product'),dict):
+            raise HTTPException(502,'外部食品库返回格式异常，请核对包装后手工添加')
         food=normalize(data['product'],barcode)
         candidate={'food':food,'expires_at':(datetime.now(timezone.utc)+timedelta(hours=24)).isoformat(),
             'fetched_at':datetime.now(timezone.utc).isoformat(),'requires_confirmation':True}
@@ -95,8 +116,10 @@ def router(connection):
         check_barcode(barcode)
         with connection() as db:
             db.lock_user();candidate=db.read('external_food_candidate',barcode)
-            if not candidate or datetime.fromisoformat(candidate['expires_at'])<datetime.now(timezone.utc):
+            if not candidate or datetime.fromisoformat(candidate['expires_at'])<=datetime.now(timezone.utc):
                 raise HTTPException(409,'请先重新查询并核对标签')
+            if body.fetched_at is not None and body.fetched_at != candidate['fetched_at']:
+                raise HTTPException(409,'食品标签已更新，请重新查询并核对包装')
             food={**candidate['food'],'review_status':'user_confirmed_label'}
             db.write('external_food',food['id'],{**food,'confirmed_at':datetime.now(timezone.utc).isoformat()})
             return {'food':food,'message':'已保存到本人食物库，尚未记录任何饮食'}

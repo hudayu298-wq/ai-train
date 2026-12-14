@@ -4,6 +4,112 @@ import 'package:liftlab/user_plan_editor.dart';
 
 void main() {
   testWidgets(
+    'future-week editor submits only that week and preserves group order',
+    (tester) async {
+      Map<String, dynamic>? payload;
+      final current = <Map<String, dynamic>>[
+        {
+          'name': '周一',
+          'exercises': [
+            {
+              'exercise_id': 'bench',
+              'weight_kg': 40,
+              'sets': 3,
+              'reps': 8,
+              'rest_seconds': 90,
+            },
+          ],
+        },
+      ];
+      final future = <String, dynamic>{
+        'week': 2,
+        'phase': 'build',
+        'purpose': '复核可用器械',
+        'days': [
+          {
+            'name': '周三',
+            'exercises': [
+              {
+                'exercise_id': 'bench',
+                'weight_kg': 40,
+                'sets': 3,
+                'reps': 8,
+                'rest_seconds': 90,
+              },
+              {
+                'exercise_id': 'squat',
+                'weight_kg': null,
+                'sets': 2,
+                'reps': 8,
+                'rest_seconds': 90,
+              },
+            ],
+          },
+        ],
+      };
+      await tester.binding.setSurfaceSize(const Size(390, 840));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: UserPlanEditor(
+                exercises: const {'bench': '杠铃卧推', 'squat': '高杠深蹲'},
+                currentPlan: {
+                  'id': 'plan-version-1',
+                  'name': '测试周期',
+                  'days': current,
+                  'cycle_schedule': [
+                    {
+                      'week': 1,
+                      'phase': 'foundation',
+                      'purpose': '基础',
+                      'days': current,
+                    },
+                    future,
+                  ],
+                },
+                futureWeek: future,
+                post: (path, body) async {
+                  expect(path, '/plans');
+                  payload = body;
+                  return {
+                    'assessment': <String, dynamic>{
+                      'note': '已评估',
+                      'items': <Object>[],
+                    },
+                  };
+                },
+                onSaved: () async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('计划交替组'));
+      await tap(find.text('为 周三 添加交替组'));
+      await tap(find.widgetWithText(CheckboxListTile, '高杠深蹲'));
+      await tap(find.widgetWithText(CheckboxListTile, '杠铃卧推'));
+      await tap(find.text('使用顺序'));
+      expect(find.text('高杠深蹲 → 杠铃卧推'), findsOneWidget);
+      await tap(find.text('确认保存第2周'));
+      expect(payload!['edited_cycle_week'], 2);
+      expect(payload!['days'], current);
+      expect(payload!['cycle_schedule'][0]['days'], current);
+      expect(payload!['cycle_schedule'][1]['days'][0]['execution_groups'], [
+        ['squat', 'bench'],
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'plan filters constrain each other and edited entries remain selectable',
     (tester) async {
       Map<String, dynamic>? saved;

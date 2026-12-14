@@ -7,8 +7,16 @@ if [[ "$(id -u)" != 0 ]]; then
   echo 'Run this installer as root or using sudo.' >&2
   exit 1
 fi
-source_dir="$(realpath "${1:?Usage: install.sh SOURCE_DIRECTORY RELEASE_ID}")"
+source_dir="$(realpath "${1:?Usage: install.sh SOURCE_DIRECTORY RELEASE_ID [FLUTTER_WEB_DIR]}")"
 release_id="${2:?Missing release ID}"
+web_dir=''
+if [[ -n "${3:-}" ]]; then
+  web_dir="$(realpath "$3")"
+  for file in index.html main.dart.js flutter_bootstrap.js; do
+    [[ -s "$web_dir/$file" ]] || { echo "Missing Web build file: $file" >&2; exit 1; }
+  done
+  grep -Fq '<base href="/app/">' "$web_dir/index.html" || { echo 'Build Web with --base-href /app/.' >&2; exit 1; }
+fi
 if [[ ! "$release_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,90}$ ]]; then
   echo 'Invalid release ID.' >&2
   exit 1
@@ -55,6 +63,10 @@ install -d -m 0755 "$base" "$base/releases" "$release_dir"
 install -d -m 0700 "$env_dir"
 install -d -m 0700 -o liftlab -g liftlab "$data_dir" "$backup_dir"
 cp -a "$source_dir/backend" "$source_dir/preview" "$release_dir/"
+if [[ -n "$web_dir" ]]; then
+  install -d -m 0755 "$release_dir/mobile/build/web"
+  cp -a "$web_dir/." "$release_dir/mobile/build/web/"
+fi
 install -d -m 0755 "$release_dir/scripts"
 install -m 0644 "$source_dir/scripts/backup_data.py" "$release_dir/scripts/backup_data.py"
 install -m 0644 "$source_dir/scripts/send_mail.py" "$release_dir/scripts/send_mail.py"

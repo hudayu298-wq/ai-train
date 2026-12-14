@@ -38,6 +38,8 @@ class _LibraryPageState extends State<LibraryPage> {
   final Map<String, dynamic> analyses = {};
   int total = 0;
   bool busy = false;
+  bool needsReview = false;
+  String appliedQuery = '';
   String? message;
   @override
   void initState() {
@@ -119,9 +121,11 @@ class _LibraryPageState extends State<LibraryPage> {
       message = null;
     });
     try {
+      final term = more ? appliedQuery : query.text.trim();
       final parameters = Uri(
         queryParameters: {
-          'q': query.text,
+          'q': term,
+          if (needsReview) 'needs_review': 'true',
           if (kind == 'exercises') 'language': language,
           'category': category,
           'type': type,
@@ -136,7 +140,14 @@ class _LibraryPageState extends State<LibraryPage> {
         null,
       );
       if (mounted) {
+        if (needsReview &&
+            (result['items'] as List).any(
+              (e) => e['classification']?['status'] != 'needs_review',
+            )) {
+          throw Exception('当前服务尚不支持分类复核，请更新服务版本');
+        }
         setState(() {
+          if (!more) appliedQuery = term;
           entries = more ? [...entries, ...result['items']] : result['items'];
           categories = result['categories'];
           bodyParts = result['body_parts'] ?? [];
@@ -561,23 +572,51 @@ class _LibraryPageState extends State<LibraryPage> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
+          AppSearchField(
             controller: query,
-            onSubmitted: (_) => load(),
-            decoration: InputDecoration(
-              labelText: kind == 'foods' ? '搜索食物' : '搜索动作或器械',
-              suffixIcon: IconButton(
-                onPressed: busy ? null : () => load(),
-                icon: const Icon(Icons.search),
+            label: kind == 'foods' ? '搜索食物' : '搜索动作或器械',
+            onSearch: busy ? null : () => load(),
+          ),
+          if (widget.canManage && kind == 'exercises')
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('仅查看完整目录中待复核的分类'),
+              subtitle: const Text('只读查看推断依据，不改变日常动作清单或审核状态。'),
+              value: needsReview,
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      setState(() {
+                        needsReview = value;
+                        entries = [];
+                        total = 0;
+                        category = type = bodyPart = '';
+                      });
+                      load();
+                    },
+            ),
+          if (category.isNotEmpty || type.isNotEmpty || bodyPart.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                label: Text(
+                  '清除筛选（${[category, type, bodyPart].where((v) => v.isNotEmpty).length}）',
+                ),
+                onPressed: busy
+                    ? null
+                    : () {
+                        setState(() => category = type = bodyPart = '');
+                        load();
+                      },
               ),
             ),
-          ),
-
           const SizedBox(height: 16),
           if (box.maxWidth < 600)
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
-              title: const Text('筛选与资料语言'),
+              leading: const Icon(Icons.tune, size: 20),
+              title: Text(kind == 'foods' ? '筛选食物类型' : '筛选与资料语言'),
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
@@ -595,7 +634,37 @@ class _LibraryPageState extends State<LibraryPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(kind == 'foods' ? '食物库' : '动作库')),
+    appBar: AppBar(
+      title: Text(kind == 'foods' ? '食物库' : '动作库'),
+      actions: [
+        IconButton(
+          tooltip: '复制导出 JSON',
+          onPressed: busy
+              ? null
+              : () async {
+                  try {
+                    final result = await widget.request(
+                      '/library/$kind/export',
+                      'GET',
+                      null,
+                    );
+                    await Clipboard.setData(
+                      ClipboardData(
+                        text: const JsonEncoder.withIndent('  ')
+                            .convert(result),
+                      ),
+                    );
+                    if (mounted) {
+                      setState(() => message = '完整库JSON已复制，可粘贴保存到文件');
+                    }
+                  } catch (e) {
+                    if (mounted) setState(() => message = '$e');
+                  }
+                },
+          icon: const Icon(Icons.copy_all_outlined),
+        ),
+      ],
+    ),
     body: SingleChildScrollView(
       padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 640 ? 16 : 32),
       child: Center(
@@ -611,48 +680,22 @@ class _LibraryPageState extends State<LibraryPage> {
               ),
               const SizedBox(height: 20),
               filterPanel(),
-              Wrap(
-                spacing: 8,
-                children: [
-                  if (widget.canManage)
+              if (widget.canManage && !needsReview)
+                Wrap(
+                  spacing: 8,
+                  children: [
                     FilledButton.icon(
                       onPressed: busy ? null : () => edit(),
                       icon: const Icon(Icons.add),
                       label: const Text('新增'),
                     ),
-                  if (widget.canManage)
                     TextButton(
                       onPressed: busy ? null : importJson,
                       child: const Text('导入 JSON'),
                     ),
-                  TextButton(
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            try {
-                              final result = await widget.request(
-                                '/library/$kind/export',
-                                'GET',
-                                null,
-                              );
-                              await Clipboard.setData(
-                                ClipboardData(
-                                  text: const JsonEncoder.withIndent('  ')
-                                      .convert(result),
-                                ),
-                              );
-                              if (mounted) {
-                                setState(() => message = '完整库JSON已复制，可粘贴保存到文件');
-                              }
-                            } catch (e) {
-                              if (mounted) setState(() => message = '$e');
-                            }
-                          },
-                    child: const Text('复制导出 JSON'),
-                  ),
-                ],
-              ),
-              if (busy) const LinearProgressIndicator(),
+                  ],
+                ),
+              BusyLine(active: busy),
               if (message != null) Text(message!),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
@@ -662,15 +705,16 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               ),
               if (!busy && entries.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24),
-                  child: Text('没有找到匹配的条目，试试其他关键词或筛选条件。'),
+                const InfoStrip(
+                  '没有找到匹配的条目，试试其他关键词或筛选条件。',
+                  icon: Icons.search_off,
                 ),
               for (final raw in entries) ...[
                 Builder(
                   builder: (context) {
                     final e = Map<String, dynamic>.from(raw);
                     return Card(
+                      key: ValueKey('$kind-${e['id'] ?? e['name']}'),
                       child: ExpansionTile(
                         tilePadding: const EdgeInsets.symmetric(
                           horizontal: 20,
@@ -683,7 +727,7 @@ class _LibraryPageState extends State<LibraryPage> {
                         subtitle: Text(
                           kind == 'foods'
                               ? '${e['category']} · ${e['kcal']} kcal / 100g'
-                              : '${e['movement_pattern']} · ${(e['body_regions'] as List? ?? []).join(' / ')} · ${e['equipment']}',
+                              : '${e['classification']?['status'] == 'needs_review' ? '分类待复核 · ' : ''}${e['movement_pattern']} · ${(e['body_regions'] as List? ?? []).join(' / ')} · ${e['equipment']}',
                         ),
                         children: [
                           Padding(
@@ -704,6 +748,22 @@ class _LibraryPageState extends State<LibraryPage> {
                                 ] else ...[
                                   if (e['original_name'] != null)
                                     Text('原始名称：${e['original_name']}'),
+                                  if (e['classification']?['status'] ==
+                                      'needs_review') ...[
+                                    SelectableText("动作编号 · ${e['id']}"),
+                                    Text(
+                                      "推断分类 · ${(e['joint_action_categories'] as List? ?? []).join('、')}",
+                                    ),
+                                    Text(
+                                      "目标肌群 · ${(e['primary_muscles'] as List? ?? []).join('、')}",
+                                    ),
+                                    Text(
+                                      "${e['classification']['basis'] ?? '待人工复核'}",
+                                    ),
+                                    Text(
+                                      "规则 · ${e['classification']['method']} · ${e['classification']['version']}",
+                                    ),
+                                  ],
                                   ExerciseReference(
                                     exercise: e,
                                     assetBase: widget.assetBase,
@@ -717,54 +777,56 @@ class _LibraryPageState extends State<LibraryPage> {
                                   ),
                                   Text(e['view'] ?? ''),
                                   const SizedBox(height: 12),
-                                  const Text(
-                                    '实验性截图观察：选取同一动作的2–6张JPG/PNG（每张≤2MB）。图片会发送到后端及已配置的视觉模型；不能代替连续录像或实时纠错。',
-                                  ),
-                                  DropdownButtonFormField<String>(
-                                    initialValue: cameraView,
-                                    decoration: const InputDecoration(
-                                      labelText: '截图拍摄角度',
+                                  if (!needsReview) ...[
+                                    const Text(
+                                      '实验性截图观察：选取同一动作的2–6张JPG/PNG（每张≤2MB）。图片会发送到后端及已配置的视觉模型；不能代替连续录像或实时纠错。',
                                     ),
-                                    items: const [
-                                      DropdownMenuItem(
-                                        value: 'unknown',
-                                        child: Text('未确认'),
+                                    DropdownButtonFormField<String>(
+                                      initialValue: cameraView,
+                                      decoration: const InputDecoration(
+                                        labelText: '截图拍摄角度',
                                       ),
-                                      DropdownMenuItem(
-                                        value: 'side',
-                                        child: Text('正侧面'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: 'front',
-                                        child: Text('正面'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: 'oblique',
-                                        child: Text('斜侧面'),
+                                      items: const [
+                                        DropdownMenuItem(
+                                          value: 'unknown',
+                                          child: Text('未确认'),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'side',
+                                          child: Text('正侧面'),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'front',
+                                          child: Text('正面'),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'oblique',
+                                          child: Text('斜侧面'),
+                                        ),
+                                      ],
+                                      onChanged: busy
+                                          ? null
+                                          : (v) =>
+                                                setState(() => cameraView = v!),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: busy
+                                          ? null
+                                          : () => analyzeFrames(e),
+                                      icon: const Icon(Icons.image_search),
+                                      label: const Text('上传训练截图进行 AI 观察'),
+                                    ),
+                                    if (analyses.containsKey(e['id'])) ...[
+                                      Text(analyses[e['id']]['summary']),
+                                      for (final observation
+                                          in analyses[e['id']]['observations'])
+                                        Text(
+                                          '疑似观察：${observation['evidence']}\n复核要点：${observation['check_point']}\n建议：${observation['guidance']}\n截图索引：${observation['frame_indices']}',
+                                        ),
+                                      Text(
+                                        '参考版本：${analyses[e['id']]['content_version']}',
                                       ),
                                     ],
-                                    onChanged: busy
-                                        ? null
-                                        : (v) =>
-                                              setState(() => cameraView = v!),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: busy
-                                        ? null
-                                        : () => analyzeFrames(e),
-                                    icon: const Icon(Icons.image_search),
-                                    label: const Text('上传训练截图进行 AI 观察'),
-                                  ),
-                                  if (analyses.containsKey(e['id'])) ...[
-                                    Text(analyses[e['id']]['summary']),
-                                    for (final observation
-                                        in analyses[e['id']]['observations'])
-                                      Text(
-                                        '疑似观察：${observation['evidence']}\n复核要点：${observation['check_point']}\n建议：${observation['guidance']}\n截图索引：${observation['frame_indices']}',
-                                      ),
-                                    Text(
-                                      '参考版本：${analyses[e['id']]['content_version']}',
-                                    ),
                                   ],
                                 ],
                                 Text('来源：${e['source_label']}'),
@@ -775,37 +837,42 @@ class _LibraryPageState extends State<LibraryPage> {
                                       ? '用户录入，未审核'
                                       : '未审核'}',
                                 ),
-                                Wrap(
-                                  spacing: 8,
-                                  children: [
-                                    if (widget.onSelect != null &&
-                                        (kind == 'foods' ||
-                                            e['type'] == 'weighted'))
-                                      FilledButton(
-                                        onPressed: busy
-                                            ? null
-                                            : () {
-                                                widget.onSelect!(kind, e);
-                                                Navigator.pop(context);
-                                              },
-                                        child: Text(
-                                          kind == 'foods' ? '用于饮食记录' : '用于训练记录',
+                                if (!needsReview)
+                                  Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      if (widget.onSelect != null &&
+                                          (kind == 'foods' ||
+                                              e['type'] == 'weighted'))
+                                        FilledButton(
+                                          onPressed: busy
+                                              ? null
+                                              : () {
+                                                  widget.onSelect!(kind, e);
+                                                  Navigator.pop(context);
+                                                },
+                                          child: Text(
+                                            kind == 'foods'
+                                                ? '用于饮食记录'
+                                                : '用于训练记录',
+                                          ),
                                         ),
-                                      ),
-                                    if (widget.canManage)
-                                      TextButton(
-                                        onPressed: busy ? null : () => edit(e),
-                                        child: const Text('编辑'),
-                                      ),
-                                    if (widget.canManage)
-                                      TextButton(
-                                        onPressed: busy
-                                            ? null
-                                            : () => archive(e),
-                                        child: const Text('停用'),
-                                      ),
-                                  ],
-                                ),
+                                      if (widget.canManage)
+                                        TextButton(
+                                          onPressed: busy
+                                              ? null
+                                              : () => edit(e),
+                                          child: const Text('编辑'),
+                                        ),
+                                      if (widget.canManage)
+                                        TextButton(
+                                          onPressed: busy
+                                              ? null
+                                              : () => archive(e),
+                                          child: const Text('停用'),
+                                        ),
+                                    ],
+                                  ),
                               ],
                             ),
                           ),

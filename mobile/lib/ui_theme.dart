@@ -1,5 +1,15 @@
 import 'package:flutter/material.dart';
 
+abstract final class AppMotion {
+  static const easeOut = Cubic(.23, 1, .32, 1);
+
+  static Duration scrollDuration(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context) ||
+          FocusManager.instance.highlightMode == FocusHighlightMode.traditional
+      ? Duration.zero
+      : const Duration(milliseconds: 180);
+}
+
 abstract final class AppColors {
   static const background = Color(0xfff4f5f7);
   static const surface = Colors.white;
@@ -7,11 +17,12 @@ abstract final class AppColors {
   static const muted = Color(0xff606773);
   static const line = Color(0xffe4e6ea);
   static const primary = Color(0xff2462b8);
+  static const highlight = Color(0xffedf4ff);
   static const soft = Color(0xfff0f1f3);
   static const selected = Color(0xffe6e8ec);
 }
 
-ThemeData buildAppTheme() => ThemeData(
+ThemeData buildAppTheme({bool reduceMotion = false}) => ThemeData(
   useMaterial3: true,
   fontFamily: 'LianbanSans',
   colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary).copyWith(
@@ -70,6 +81,32 @@ ThemeData buildAppTheme() => ThemeData(
       color: AppColors.ink,
     ),
     shape: Border(bottom: BorderSide(color: AppColors.line)),
+  ),
+  expansionTileTheme: ExpansionTileThemeData(
+    iconColor: AppColors.primary,
+    collapsedIconColor: AppColors.muted,
+    textColor: AppColors.ink,
+    shape: const Border(),
+    collapsedShape: const Border(),
+    expansionAnimationStyle: reduceMotion
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: Duration(milliseconds: 190),
+            reverseDuration: Duration(milliseconds: 150),
+            curve: AppMotion.easeOut,
+            reverseCurve: Curves.easeInCubic,
+          ),
+  ),
+  snackBarTheme: SnackBarThemeData(
+    backgroundColor: AppColors.ink,
+    actionTextColor: const Color(0xffb6d8ff),
+    behavior: SnackBarBehavior.floating,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    contentTextStyle: const TextStyle(
+      fontFamily: 'LianbanSans',
+      color: Colors.white,
+      height: 1.5,
+    ),
   ),
   cardTheme: CardThemeData(
     color: AppColors.surface,
@@ -168,9 +205,11 @@ ThemeData buildAppTheme() => ThemeData(
   bottomSheetTheme: const BottomSheetThemeData(
     backgroundColor: AppColors.background,
     surfaceTintColor: Colors.transparent,
+    constraints: BoxConstraints(maxWidth: 760),
   ),
   progressIndicatorTheme: const ProgressIndicatorThemeData(
     color: AppColors.primary,
     linearTrackColor: AppColors.soft,
+    borderRadius: BorderRadius.all(Radius.circular(4)),
   ),
 );

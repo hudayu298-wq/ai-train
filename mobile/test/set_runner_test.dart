@@ -57,13 +57,17 @@ void main() {
       await tester.enterText(field('本组实际次数'), '6');
       await tester.enterText(field('本组 RPE 1–10'), '8');
       await tester.tap(find.text('确认本组并开始休息'));
+      // Repeated activation before the next frame must not start two timers.
+      await tester.tap(find.text('确认本组并开始休息'));
       await tester.pump();
       expect(records.single['weight_kg'], 40);
       expect(records.single.containsKey('rest_seconds'), false);
       now = now.add(const Duration(seconds: 70));
       await tester.pump(const Duration(seconds: 70));
+      expect(find.text('已休息 70 秒'), findsOneWidget);
       expect(find.textContaining('参考休息时间已到'), findsOneWidget);
       expect(records, hasLength(1)); // A timer never confirms another set.
+      await tester.tap(find.text('结束休息，记录下一组'));
       await tester.tap(find.text('结束休息，记录下一组'));
       await tester.pump();
       expect(records.last['rest_seconds'], 70);
@@ -93,7 +97,8 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('确认本组并开始休息'));
+      expect(find.text('确认本组并开始休息'), findsNothing);
+      await tester.tap(find.text('确认最后一组'));
       await tester.pump();
       expect(find.text('返回确认训练'), findsOneWidget);
       expect(records.single.containsKey('rest_seconds'), false);

@@ -13,6 +13,44 @@ except ImportError:
     from services import knowledge_store as kb, research_store as store, prompt_registry, knowledge_retrieval, retrieval_benchmark
 
 
+def scope_checks(items, papers):
+    """Surface review candidates only, never infer a scientific conclusion."""
+    pairs = []
+    for paper in papers:
+        terms = kb.tokens(paper['title'] + ' ' + paper['claim'])
+        best = None
+        for entry in items:
+            overlap = sorted(terms & kb.tokens(entry['title'] + ' ' + entry['summary']))
+            if len(overlap) < 2 or (best and len(overlap) <= len(best[0])):
+                continue
+            best = (overlap, entry)
+        if not best:
+            continue
+        shared, entry = best
+        population = str(paper.get('population') or '').strip()
+        if population and population in entry.get('population', []):
+            continue
+        pairs.append({'paper_id': paper['id'], 'foundation_id': entry['id'],
+                      'shared_terms': shared[:4], 'reason': 'population_needs_review'})
+        if len(pairs) == 5:
+            break
+    return pairs
+
+
+def combined_results(query, result, papers):
+    """Browse-only ordering. Rank cannot promote an item into the published corpus."""
+    terms = kb.tokens(query)
+    order = []
+    for kind, rows in [('foundation', result['items']), ('paper', papers)]:
+        for rank, row in enumerate(rows):
+            title = row['title'].casefold()
+            body = (row.get('claim') or row.get('summary') or '').casefold()
+            coverage = len(terms & kb.tokens(title + ' ' + body)) / max(1, len(terms))
+            score = (query.casefold() in title) + coverage + 1 / (rank + 2)
+            order.append((-score, rank, kind, row['id']))
+    return [{'kind': kind, 'id': key} for _, _, kind, key in sorted(order)]
+
+
 class Review(BaseModel):
     model_config=ConfigDict(extra='forbid')
     notes:str=Field(min_length=10,max_length=1500)
@@ -50,9 +88,21 @@ def router(connection):
             return kb.inventory(db)
 
     @router.get('/search')
-    def search(q:str=Query(default='',max_length=400),kind:Kind|None=None,exercise_id:str|None=Query(default=None,max_length=80)):
+    def search(q:str=Query(default='',max_length=400),kind:Kind|None=None,
+               exercise_id:str|None=Query(default=None,max_length=80),include_research:bool=False):
         with connection() as db:
-            return kb.retrieve(db,q,kind=kind,exercise_id=exercise_id,limit=300)
+            result=kb.retrieve(db,q,kind=kind,exercise_id=exercise_id,limit=300)
+            if not include_research or kind or exercise_id or not q.strip():
+                return result
+            release = store.active(db)
+            hits = store.retrieve(db, q.strip(), release=release) if release['status'] == 'published' else []
+            fields = ('id', 'title', 'claim', 'population', 'intervention', 'comparator',
+                      'outcome', 'limitations', 'url', 'text_scope')
+            return {**result, 'combined': combined_results(q.strip(), result, hits),
+                    'scope_checks': scope_checks(result['items'], hits), 'research': {
+                'release_id': release['id'], 'version': release['version'],
+                'items': [{k: value[k] for k in fields if k in value} for value in hits],
+            }}
 
     @router.get('/items/{key}')
     def detail(key:str):

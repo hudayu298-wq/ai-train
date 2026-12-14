@@ -51,7 +51,25 @@ mapping = [
     (170187, '核桃仁', '坚果种子', 'prepared'),
     (170554, '奇亚籽（干）', '坚果种子', 'prepared'),
     (171413, '橄榄油', '油脂', 'prepared'),
+    (168914, '米粉（水煮熟）', '谷物薯类', 'cooked'),
+    (169742, '米粉（干）', '谷物薯类', 'raw'),
+    (170686, '荞麦粒（烘烤后煮熟）', '谷物薯类', 'cooked'),
+    (168249, '猪里脊（生，仅瘦肉）', '肉蛋鱼', 'raw'),
+    (168250, '猪里脊（烤熟，仅瘦肉）', '肉蛋鱼', 'cooked'),
+    (175177, '罗非鱼（干热烹调）', '肉蛋鱼', 'cooked'),
+    (169283, '毛豆仁（水煮，无盐）', '豆类豆制品', 'cooked'),
+    (169957, '绿豆芽（生）', '蔬菜', 'raw'),
+    (169979, '大白菜（生）', '蔬菜', 'raw'),
+    (169980, '大白菜（水煮，无盐）', '蔬菜', 'cooked'),
+    (170390, '小白菜／青菜（生）', '蔬菜', 'raw'),
+    (170391, '小白菜／青菜（水煮，无盐）', '蔬菜', 'cooked'),
+    (169242, '香菇（鲜、生）', '蔬菜', 'raw'),
+    (168437, '香菇（熟，无盐）', '蔬菜', 'cooked'),
+    (170475, '冬瓜（水煮，无盐）', '蔬菜', 'cooked'),
+    (169392, '芥蓝（熟）', '蔬菜', 'cooked'),
+    (168436, '干香菇（未复水）', '蔬菜', 'raw'),
 ]
+assert len({key for key, *_ in mapping}) == len(mapping), 'Duplicate FDC ID'
 foods = {r['fdc_id']: r for r in csv.DictReader((folder / 'food.csv').open(encoding='utf-8'))}
 nutrients = {str(key): {} for key, *_ in mapping}
 columns = {'1008': 'kcal', '1003': 'protein', '1004': 'fat', '1005': 'carbs'}
@@ -60,6 +78,19 @@ with (folder / 'food_nutrient.csv').open(encoding='utf-8') as stream:
         if row['fdc_id'] in nutrients and row['nutrient_id'] in columns and row['amount']:
             nutrients[row['fdc_id']][columns[row['nutrient_id']]] = float(row['amount'])
 result = []
+portion_labels = {'cup': '杯', 'tbsp': '汤匙', 'tsp': '茶匙', 'large': '大份（原来源规格）',
+                  'medium': '中份（原来源规格）', 'small': '小份（原来源规格）'}
+portions = {key: [] for key in nutrients}
+with (folder / 'food_portion.csv').open(encoding='utf-8') as stream:
+    for row in csv.DictReader(stream):
+        key = row['fdc_id']
+        measure = row['modifier'].strip().lower()
+        if key not in portions or measure not in portion_labels or row['portion_description'] or not row['amount'] or not row['gram_weight']:
+            continue
+        grams, amount = float(row['gram_weight']), float(row['amount'])
+        if 0 < grams <= 3000 and amount > 0:
+            portions[key].append({'id': row['id'], 'grams': grams, 'label': f'{amount:g} {portion_labels[measure]}',
+                                  'source_measure': f'{amount:g} {row["modifier"]}'})
 for key, name, category, state in mapping:
     key = str(key)
     assert len(nutrients[key]) == 4, f'Missing nutrients for {key}'
@@ -68,6 +99,7 @@ for key, name, category, state in mapping:
         'original_name': foods[key]['description'], 'source_kind': 'usda_sr_legacy',
         'source_id': key, 'source_label': f'USDA FoodData Central · SR Legacy 2018 · FDC {key}',
         'source_url': f'https://fdc.nal.usda.gov/food-details/{key}/nutrients',
+        'portion_options': portions[key][:4],
         'review_status': 'source_imported',
         'notes': '每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。'})
 # Preserve existing IDs and their development values so old records and clients remain compatible.
@@ -84,7 +116,7 @@ for key, name, category, values in [
 (ROOT / 'backend/data/foods.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
 metadata = {'dataset': 'USDA FoodData Central SR Legacy CSV 2018-04',
     'url': 'https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip',
-    'files_sha256': {f: hashlib.sha256((folder / f).read_bytes()).hexdigest() for f in ('food.csv', 'food_nutrient.csv')},
+    'files_sha256': {f: hashlib.sha256((folder / f).read_bytes()).hexdigest() for f in ('food.csv', 'food_nutrient.csv', 'food_portion.csv')},
     'curated_count': len(mapping), 'legacy_count': 4, 'basis': 'per 100 g edible portion'}
 (ROOT / 'backend/data/food_sources.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
 print(f'Built {len(result)} food entries ({len(mapping)} USDA + 4 legacy)')

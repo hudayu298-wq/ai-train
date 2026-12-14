@@ -52,7 +52,7 @@ def activation_guard(plan, facts, assessment, catalog=None):
         value = normalized(plan)
         week = value['cycle_schedule'][value['cycle_week'] - 1]
         try:
-            training_program.validate(value, {}, recovery=week['phase'] == 'deload')
+            training_program.validate(value, {}, recovery=week['phase'] == 'deload', catalog=catalog)
         except ValueError as e:
             raise HTTPException(409, '调整不符合当前训练法，原计划保留，请复核：' + str(e)) from None
     if any(i['status'] in ('above_reference', 'high_relative_load', 'stale_rm') for i in assessment['items']):
@@ -99,12 +99,24 @@ def normalized(plan):
 
 def day_signature(days):
     return [{k: d.get(k) for k in ('name', 'weekday', 'start_time', 'duration_minutes', 'focus', 'session_goal', 'training_method', 'primary_exercise_id')} | {
+        'execution_groups': d.get('execution_groups', []),
         'exercises': [{k: e.get(k) for k in ('exercise_id', 'weight_kg', 'sets', 'reps', 'rest_seconds', 'target_rir')}
                       for e in d['exercises']]} for d in days]
 
 
 def schedule_signature(schedule):
     return [{k: week.get(k) for k in ('week', 'phase', 'purpose')} | {'days': day_signature(week['days'])} for week in schedule]
+
+
+def week_changes(previous, updated):
+    old = {day['name']: day for day in day_signature(previous['days'])}
+    new = {day['name']: day for day in day_signature(updated['days'])}
+    changes = {
+        '新增训练日': [name for name in new if name not in old],
+        '移除训练日': [name for name in old if name not in new],
+        '调整训练日': [name for name in new if name in old and new[name] != old[name]],
+    }
+    return '；'.join(label + ' ' + '、'.join(names) for label, names in changes.items() if names) or '更新本周说明'
 
 
 def sync_current_week(plan):
@@ -114,14 +126,22 @@ def sync_current_week(plan):
     return value
 
 
+def day_identities(days):
+    return [(day['name'], [e['exercise_id'] for e in day['exercises']]) for day in days]
+
+
 def validate_schedule(plan):
     value = normalized(plan)
     schedule = value['cycle_schedule']
     if len(schedule) != value['cycle_weeks'] or [w['week'] for w in schedule] != list(range(1, value['cycle_weeks'] + 1)):
         raise ValueError('周期周数必须连续且与长度一致')
-    identities = [(d['name'], [e['exercise_id'] for e in d['exercises']]) for d in value['days']]
+    identities = day_identities(value['days'])
     for week in schedule:
-        if [(d['name'], [e['exercise_id'] for e in d['exercises']]) for d in week['days']] != identities:
+        if len({day['name'] for day in week['days']}) != len(week['days']):
+            raise ValueError('同一周训练日名称不能重复')
+        if any(len(set(ids)) != len(ids) for _, ids in day_identities(week['days'])):
+            raise ValueError('同一训练日不能重复安排相同动作')
+        if not value.get('user_edited_weeks') and day_identities(week['days']) != identities:
             raise ValueError('各周须保留相同训练日和动作，替换动作请另行确认计划')
     if day_signature(schedule[value['cycle_week'] - 1]['days']) != day_signature(value['days']):
         raise ValueError('当前执行目标与周期对应周不一致')
@@ -304,10 +324,12 @@ def advance(plan, *, today=None):
         return value
     original = normalized(plan)['cycle_baseline_days']
     following = deepcopy(value['cycle_schedule'][index + 1]['days'])
-    for prev, current, next_day in zip(original, value['days'], following):
-        for baseline, actual, target in zip(prev['exercises'], current['exercises'], next_day['exercises']):
-            if all(target.get(k) == baseline.get(k) for k in ('weight_kg', 'reps', 'sets')):
-                target.update({k: actual[k] for k in ('weight_kg', 'reps')})
+    if not {index + 1, index + 2}.intersection(value.get('user_edited_weeks', [])):
+        for prev, current, next_day in zip(original, value['days'], following):
+            for baseline, actual, target in zip(prev['exercises'], current['exercises'], next_day['exercises']):
+                if baseline['exercise_id'] == actual['exercise_id'] == target['exercise_id'] and all(
+                        target.get(k) == baseline.get(k) for k in ('weight_kg', 'reps', 'sets')):
+                    target.update({k: actual[k] for k in ('weight_kg', 'reps')})
     value['cycle_week'] += 1
     value['days'] = following
     value['cycle_schedule'][index + 1]['days'] = deepcopy(following)
