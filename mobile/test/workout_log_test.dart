@@ -79,6 +79,44 @@ void main() {
     },
   );
 
+  testWidgets('offline template never copies actual sets or a plan link', (
+    tester,
+  ) async {
+    await authSession.storeWorkout(
+      authSession.workoutKey!,
+      authSession.sessionGeneration,
+      jsonEncode({
+        'template': {
+          'exercises': [
+            {'exercise_id': 'bench', 'sets': 2},
+          ],
+          'execution_groups': [],
+        },
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkoutLogPage(
+          exercises: exercises,
+          coachId: 'gentle',
+          onSaved: () async {},
+          request: (_, _, _) async => fail('no request'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('套用离线模板'));
+    await tester.pumpAndSettle();
+    final draft = jsonDecode((await readDraft())!);
+    expect(draft['plan_id'], isNull);
+    expect(draft['exercises'].single['sets'], hasLength(2));
+    expect(draft['pending'], isNull);
+    expect(draft['template']['exercises'].single, {
+      'exercise_id': 'bench',
+      'sets': 2,
+    });
+  });
+
   Future<void> largeView(WidgetTester tester) async {
     tester.view.physicalSize = const Size(700, 1900);
     tester.view.devicePixelRatio = 1;

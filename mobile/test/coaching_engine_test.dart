@@ -18,6 +18,15 @@ Map<String, Joint> pose(double angle, {double confidence = .95}) {
 }
 
 void main() {
+  test('range cue needs two consecutive changes and resets on gaps', () {
+    final e = CoachingEngine(CaptureGuide.all[1])..startSet();
+    expect(e.compareRange(75), isNull);
+    expect(e.compareRange(94), isNull);
+    expect(e.compareRange(95), contains('膝'));
+    e.reject('frame_gap', 2000, active: true);
+    expect(e.compareRange(100), isNull);
+    expect(e.compareRange(100), isNull);
+  });
   for (final guide in [CaptureGuide.all[0], CaptureGuide.all[2]]) {
     test('${guide.id} counts only a complete tracked cycle', () {
       final engine = CoachingEngine(guide);

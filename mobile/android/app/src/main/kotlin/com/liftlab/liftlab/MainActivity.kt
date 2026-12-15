@@ -7,6 +7,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val backgroundPermission = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+    private var backgroundRequest: MethodChannel.Result? = null
     private var pending: MethodChannel.Result? = null
     private var waitingForPermission = false
 
@@ -18,6 +20,32 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lianban/health_connect")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "enableBackground" -> {
+                        if (Build.VERSION.SDK_INT < 34 || backgroundRequest != null || pending != null) {
+                            result.success(false)
+                        } else if (checkSelfPermission(backgroundPermission) == PackageManager.PERMISSION_GRANTED) {
+                            result.success(true)
+                        } else {
+                            backgroundRequest = result
+                            try {
+                                requestPermissions(arrayOf(backgroundPermission), HEALTH_REQUEST + 1)
+                            } catch (_: RuntimeException) {
+                                backgroundRequest = null
+                                result.success(false)
+                            }
+                        }
+                    }
+                    "backgroundAllowed" -> result.success(Build.VERSION.SDK_INT >= 34 &&
+                        checkSelfPermission(backgroundPermission) == PackageManager.PERMISSION_GRANTED)
+                    "readGranted" -> {
+                        if (Build.VERSION.SDK_INT < 34 || checkSelfPermission(backgroundPermission) != PackageManager.PERMISSION_GRANTED) {
+                            result.error("permission_denied", null, null)
+                        } else {
+                            HealthConnectReader.read(this, call.arguments<List<String>>().orEmpty().toSet()) { rows, error ->
+                                if (error == null) result.success(rows) else result.error(error, null, null)
+                            }
+                        }
+                    }
                     "available" -> result.success(Build.VERSION.SDK_INT >= 34 && HealthConnectReader.available(this))
                     "read" -> requestHealthRecords(result)
                     "canRead" -> {
@@ -67,6 +95,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == HEALTH_REQUEST + 1) {
+            backgroundRequest?.success(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            backgroundRequest = null
+        }
         if (code == HEALTH_REQUEST && waitingForPermission) {
             waitingForPermission = false
             readHealthRecords()

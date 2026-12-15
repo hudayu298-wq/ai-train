@@ -150,7 +150,24 @@ class CoachingEngine {
     _bottomMs = null;
   }
 
+  double? _baseline;
+  int _shortened = 0;
+  String? compareRange(double angle) {
+    _baseline ??= angle;
+    _shortened = angle - _baseline! >= 15 ? _shortened + 1 : 0;
+    if (_shortened < 2) return null;
+    _shortened = 0;
+    final joint = switch (guide.id) {
+      'bench' => '肘',
+      'squat' => '膝',
+      _ => '髋',
+    };
+    return '$joint部屈曲幅度连续小于第一次，请核对机位和动作幅度';
+  }
+
   void startSet() {
+    _baseline = null;
+    _shortened = 0;
     setNumber++;
     reps = 0;
     _lastReason = null;
@@ -167,6 +184,8 @@ class CoachingEngine {
 
   CoachingResult reject(String reason, int timestamp, {required bool active}) {
     resetMotion();
+    _baseline = null;
+    _shortened = 0;
     validSince = null;
     final message = rejectionMessages[reason]!;
     if (active && reason != _lastReason) {
@@ -321,12 +340,14 @@ class CoachingEngine {
       if (duration >= 600) {
         reps++;
         cue = tempoFeedback && duration < 1200 ? '第$reps次，下一次放慢节奏' : '第$reps次';
+        final feedback = compareRange(_minAngle!);
+        if (feedback != null) cue = '第$reps次，$feedback';
         _append(
           MotionEvidence(
             kind: 'cycle',
             setNumber: math.max(1, setNumber),
             timestampMs: timestamp,
-            message: '完整高角度→低角度→高角度周期；不代表动作合格',
+            message: feedback ?? '完整高角度→低角度→高角度周期；不代表动作合格',
             repNumber: reps,
             startedMs: motionStarted,
             bottomMs: _bottomMs,

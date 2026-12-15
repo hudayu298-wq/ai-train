@@ -332,12 +332,16 @@ class _KnowledgePageState extends State<KnowledgePage> {
     ),
   );
 
-  Widget scopeCheck(Map entry, Map paper) => ExpansionTile(
-    title: Text("适用人群待核对 · ${entry['title']}"),
+  Widget scopeCheck(Map entry, Map paper, bool opposite) => ExpansionTile(
+    title: Text("${opposite ? '结论方向待核对' : '适用人群待核对'} · ${entry['title']}"),
     subtitle: Text("${paper['title']}"),
     expandedCrossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text('仅按文字相似性配对。人群表述不同或缺失，不能据此判定研究结论冲突。'),
+      Text(
+        opposite
+            ? '存在方向相反的措辞，请核对是否为同一指标、干预与人群。仅供人工复核。'
+            : '仅按文字相似性配对。人群表述不同或缺失，不能据此判定研究结论冲突。',
+      ),
       Text("基础知识 · ${(entry['population'] as List).join('、')}"),
       Text("${entry['summary']}"),
       Text("局限 · ${(entry['limitations'] as List).join('；')}"),
@@ -377,7 +381,11 @@ class _KnowledgePageState extends State<KnowledgePage> {
       for (final pair in result['scope_checks'] as List? ?? [])
         if (entries.containsKey(pair['foundation_id']) &&
             papers.containsKey(pair['paper_id']))
-          scopeCheck(entries[pair['foundation_id']], papers[pair['paper_id']]),
+          scopeCheck(
+            entries[pair['foundation_id']],
+            papers[pair['paper_id']],
+            pair['reason'] == 'direction_needs_review',
+          ),
       for (final ref in order)
         if (ref['kind'] == 'paper' && papers.containsKey(ref['id']))
           Card(

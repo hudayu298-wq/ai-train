@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'api_failure.dart';
+import 'auth/session.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -70,8 +71,116 @@ const healthMetrics = {
   'active_energy_kcal': ('区间活动热量（估算）', 'kcal'),
 };
 
+List<Map> newDeviceRows(
+  List<Map> rows,
+  Set<String> metrics,
+  DateTime since,
+  Map known,
+) {
+  final latest = <String, Map>{};
+  for (final row in rows) {
+    if (!metrics.contains(row['metric'])) continue;
+    final id = row['external_id'] as String;
+    final stamp = DateTime.parse(row['source_updated_at']);
+    if (!stamp.isAfter(since) ||
+        !DateTime.parse(row['observed_at']).isAfter(since)) {
+      continue;
+    }
+    final saved = latest[id]?['source_updated_at'] ?? known[id];
+    if (saved == null || stamp.isAfter(DateTime.parse(saved))) latest[id] = row;
+  }
+  return latest.values.toList();
+}
+
+class DeviceSync extends ValueNotifier<String> {
+  DeviceSync() : super('每 15 分钟检查一次，离开本页后继续运行');
+  static const _healthConnect = MethodChannel('lianban/health_connect');
+  Timer? automatic;
+  bool syncing = false, closed = false;
+  final owner = authSession;
+  final generation = authSession.sessionGeneration;
+  bool get sameAccount =>
+      !closed &&
+      identical(owner, authSession) &&
+      owner.user != null &&
+      generation == owner.sessionGeneration;
+  bool get active => automatic?.isActive == true;
+  void stop() {
+    automatic?.cancel();
+    automatic = null;
+    value = '已停止同步';
+  }
+
+  @override
+  void dispose() {
+    closed = true;
+    automatic?.cancel();
+    super.dispose();
+  }
+
+  void start(FitnessRequest request, Set<String> metrics, String revision) {
+    stop();
+    final since = DateTime.now().toUtc();
+    automatic = Timer.periodic(const Duration(minutes: 15), (timer) async {
+      if (!sameAccount) {
+        timer.cancel();
+        return;
+      }
+      if (syncing) return;
+      syncing = true;
+      Future<bool> allowed() async =>
+          sameAccount &&
+          timer.isActive &&
+          await _healthConnect.invokeMethod<bool>('backgroundAllowed') ==
+              true &&
+          await _healthConnect.invokeMethod<bool>(
+                'canRead',
+                metrics.toList(),
+              ) ==
+              true &&
+          sameAccount &&
+          timer.isActive;
+      try {
+        if (!await allowed()) throw StateError('permission');
+        final state = await request('/health-data/import-state', 'GET', null);
+        if (state['revision'] != revision || !await allowed()) {
+          throw StateError('revision');
+        }
+        final rows =
+            await _healthConnect.invokeListMethod<Map>(
+              'readGranted',
+              metrics.toList(),
+            ) ??
+            [];
+        final changes = newDeviceRows(rows, metrics, since, state['known']);
+        for (int i = 0; i < changes.length; i += 100) {
+          revision = await syncHealthBatch(
+            request: request,
+            records: changes.skip(i).take(100).toList(),
+            revision: revision,
+            allowed: allowed,
+          );
+        }
+        if (sameAccount && timer.isActive) {
+          value = '最近同步了 ${changes.length} 条设备记录，可刷新查看。';
+        }
+      } catch (_) {
+        timer.cancel();
+        if (sameAccount && identical(automatic, timer)) {
+          value = '自动同步已暂停，请核对权限、网络和数据版本。';
+        }
+      } finally {
+        syncing = false;
+      }
+    });
+    value =
+        "正在同步 ${metrics.map((m) => healthMetrics[m]!.$1).join('、')}，每 15 分钟检查一次";
+  }
+}
+
 class HealthDataPage extends StatefulWidget {
-  const HealthDataPage({super.key, required this.request});
+  const HealthDataPage({super.key, required this.request, this.deviceSync});
+  final DeviceSync? deviceSync;
   final FitnessRequest request;
   @override
   State<HealthDataPage> createState() => _HealthDataPageState();
@@ -79,6 +188,81 @@ class HealthDataPage extends StatefulWidget {
 
 class _HealthDataPageState extends State<HealthDataPage> {
   static const _healthConnect = MethodChannel('lianban/health_connect');
+  final owner = authSession;
+  final generation = authSession.sessionGeneration;
+  bool get sameAccount =>
+      mounted &&
+      identical(owner, authSession) &&
+      owner.user != null &&
+      generation == owner.sessionGeneration;
+
+  Future<void> configureAutomatic() async {
+    final metrics = <String>{};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('本次自动同步'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  '每 15 分钟检查一次，只保存开启后新测量的指标。离开本页后继续，系统可能暂停后台运行。退出登录、结束进程或关闭此开关即停止，不改变 AI 授权。',
+                ),
+                for (final m in [
+                  'sleep_hours',
+                  'resting_hr_bpm',
+                  'hrv_rmssd_ms',
+                ])
+                  CheckboxListTile(
+                    title: Text(healthMetrics[m]!.$1),
+                    value: metrics.contains(m),
+                    onChanged: (v) => update(() {
+                      if (v == true) {
+                        metrics.add(m);
+                      } else {
+                        metrics.remove(m);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: metrics.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: const Text('允许同步'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !sameAccount) return;
+    if (await _healthConnect.invokeMethod<bool>('canRead', metrics.toList()) !=
+        true) {
+      throw Exception('请先手动导入并授权所选指标');
+    }
+    if (!sameAccount ||
+        await _healthConnect.invokeMethod<bool>('enableBackground') != true) {
+      throw Exception('未获得后台读取权限，请继续手动导入');
+    }
+    if (!sameAccount) return;
+    final initial = await widget.request(
+      '/health-data/import-state',
+      'GET',
+      null,
+    );
+    if (!sameAccount) return;
+    widget.deviceSync!.start(widget.request, metrics, initial['revision']);
+  }
+
   Map settings = {}, summary = {};
   List records = [];
   bool busy = true;
@@ -160,6 +344,7 @@ class _HealthDataPageState extends State<HealthDataPage> {
   }
 
   Future<void> consent({bool? storage, bool? ai}) async {
+    widget.deviceSync?.stop();
     final enabled = storage ?? settings['storage_enabled'] == true;
     await widget.request('/health-data/settings', 'PUT', {
       'storage_enabled': enabled,
@@ -580,6 +765,29 @@ class _HealthDataPageState extends State<HealthDataPage> {
                   icon: Icons.add_chart,
                   description: '手动记录或导入已有来源数据',
                   child: section('添加测量', [
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      if (widget.deviceSync != null)
+                        ValueListenableBuilder<String>(
+                          valueListenable: widget.deviceSync!,
+                          builder: (ctx, status, _) => SwitchListTile(
+                            title: const Text('本次登录后台同步'),
+                            subtitle: Text(status),
+                            value: widget.deviceSync!.active,
+                            onChanged: busy
+                                ? null
+                                : (v) {
+                                    if (v) {
+                                      run(
+                                        configureAutomatic,
+                                        notifySaved: false,
+                                      );
+                                    } else {
+                                      widget.deviceSync!.stop();
+                                    }
+                                  },
+                          ),
+                        ),
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android)
                       OutlinedButton.icon(

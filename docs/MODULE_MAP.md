@@ -1,6 +1,6 @@
 # 按任务定位代码
 
-更新：2026-11-29。本轮完成装配/测试基础拆分和营养模块试点，其余模块逐步迁移；本表同时列出当前路径，不把目标目录当已完成。
+更新：2026-12-14。单动作记录接口已拆分到训练模块。本轮完成装配/测试基础拆分和营养模块试点，其余模块逐步迁移；本表同时列出当前路径，不把目标目录当已完成。
 
 | 任务 | 当前代码入口 | 必要阅读与测试 |
 |---|---|---|
@@ -8,7 +8,7 @@
 | 饮食、营养目标、校准 | `backend/modules/nutrition/` | 模块AGENTS；PRD的FOOD需求；`backend/tests/nutrition/`；涉及撤权再读PRIVACY_LIFECYCLE |
 | 启动、应用装配 | `backend/app.py` → `bootstrap.py`；`runtime.py` | DEVELOPMENT_HANDOFF；`backend/test_module_boundaries.py`；`tests/test_deployment.py` |
 | 计划生成/编辑/启用 | `backend/legacy_api.py`、`plan_generation.py`、`training_program.py`、`periodization.py` | STRENGTH_PROFILE、TRAINING_PROGRAMS、EXECUTABLE_CYCLES；`test_plan_generation.py`、`test_training_program.py`、`test_periodization.py` |
-| 训练、复盘、进阶 | `workouts.py`、`progression.py`、`training_trends.py`、`progression_settings.py` | TRAINING_EXECUTION；`test_workout_execution.py`、`test_training_extensions.py`；跨计划操作读上行 |
+| 训练、复盘、进阶 | `backend/modules/training/api.py`、`mobile/lib/workout_log.dart`、`mobile/lib/auth/session.dart`、`workouts.py`、`progression.py`、`training_trends.py`、`progression_settings.py` | TRAINING_EXECUTION；`test_workout_execution.py`、`test_training_extensions.py`；跨计划操作读上行 |
 | 画像、力量与RM | `coach.py`、`strength_profile.py`、`legacy_api.py` | STRENGTH_PROFILE；`test_strength_profile.py`；相关引导/画像测试仍在`test_app.py` |
 | 对话、路由、工具执行 | `agent.py`、`services/agent_harness.py`、`agent_routing.py`、`legacy_api.coach_context` | AGENT_ROUTING；`test_agent_health.py`、`test_agent_routing.py` |
 | 教练记忆 | `backend/memory.py`、`memory_worker.py`、`mobile/lib/coach_memory.dart` | [记忆系统](MEMORY_SYSTEM_DESIGN.md)；`backend/tests/memory/`；授权变更见 PRIVACY_LIFECYCLE |

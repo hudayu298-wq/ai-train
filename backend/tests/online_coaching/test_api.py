@@ -114,6 +114,22 @@ def test_privacy_revision_invalidates_review():
     assert '根据资料' not in str(learner.get(ROOT + '/orders').json())
 
 
+def test_text_attachment_bound_to_message_and_service():
+    _, learner, coach, key = setup_order(['plans'])
+    path = f'{ROOT}/orders/{key}/messages'
+    assert coach.post(f'{ROOT}/orders/{key}/decision', json={'action': 'accept'}).status_code == 200
+    note = {'name': '训练.txt', 'content': '训练反馈'}
+    body = {'text': '见附件', 'request_id': '2' * 32, 'attachment': note,
+            'revision': learner.get(path).json()['revision']}
+    assert learner.post(path, json=body).status_code == 200
+    assert coach.get(path).json()['messages'][0]['attachment'] == note
+    for name in ('../a.txt', 'file.exe'):
+        assert learner.post(path, json={**body, 'attachment': {**note, 'name': name}}).status_code == 422
+    assert learner.post(path, json={**body, 'attachment': None}).status_code == 409
+    learner.post(f'{ROOT}/orders/{key}/decision', json={'action': 'end'})
+    assert coach.get(path).status_code == 403
+
+
 def test_chat_between_parties_and_revoke():
     student, learner, coach, key = setup_order(['plans'])
     path = f'{ROOT}/orders/{key}/messages'

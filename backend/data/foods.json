@@ -1526,5 +1526,428 @@
     "portion_options": [],
     "review_status": "source_imported",
     "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168871",
+    "name": "小米饭（熟）",
+    "category": "谷物薯类",
+    "state": "cooked",
+    "aliases": [
+      "Millet, cooked"
+    ],
+    "protein": 3.51,
+    "fat": 1.0,
+    "carbs": 23.67,
+    "kcal": 119.0,
+    "basis_g": 100,
+    "original_name": "Millet, cooked",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168871",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168871",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168871/nutrients",
+    "portion_options": [
+      {
+        "id": "83921",
+        "grams": 174.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168883",
+    "name": "白糯米（生，未强化）",
+    "category": "谷物薯类",
+    "state": "raw",
+    "aliases": [
+      "Rice, white, glutinous, unenriched, uncooked"
+    ],
+    "protein": 6.81,
+    "fat": 0.55,
+    "carbs": 81.68,
+    "kcal": 370.0,
+    "basis_g": 100,
+    "original_name": "Rice, white, glutinous, unenriched, uncooked",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168883",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168883",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168883/nutrients",
+    "portion_options": [
+      {
+        "id": "83933",
+        "grams": 185.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169711",
+    "name": "白糯米饭（熟，未强化）",
+    "category": "谷物薯类",
+    "state": "cooked",
+    "aliases": [
+      "Rice, white, glutinous, unenriched, cooked"
+    ],
+    "fat": 0.19,
+    "carbs": 21.09,
+    "kcal": 97.0,
+    "protein": 2.02,
+    "basis_g": 100,
+    "original_name": "Rice, white, glutinous, unenriched, cooked",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169711",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169711",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169711/nutrients",
+    "portion_options": [
+      {
+        "id": "85385",
+        "grams": 174.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169308",
+    "name": "芋头（生）",
+    "category": "谷物薯类",
+    "state": "raw",
+    "aliases": [
+      "Taro, raw"
+    ],
+    "kcal": 112.0,
+    "protein": 1.5,
+    "fat": 0.2,
+    "carbs": 26.46,
+    "basis_g": 100,
+    "original_name": "Taro, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169308",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169308",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169308/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168486",
+    "name": "芋头（熟，无盐）",
+    "category": "谷物薯类",
+    "state": "cooked",
+    "aliases": [
+      "Taro, cooked, without salt"
+    ],
+    "kcal": 142.0,
+    "fat": 0.11,
+    "protein": 0.52,
+    "carbs": 34.6,
+    "basis_g": 100,
+    "original_name": "Taro, cooked, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168486",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168486",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168486/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169250",
+    "name": "莲藕（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Lotus root, raw"
+    ],
+    "fat": 0.1,
+    "protein": 2.6,
+    "carbs": 17.23,
+    "kcal": 74.0,
+    "basis_g": 100,
+    "original_name": "Lotus root, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169250",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169250",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169250/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168430",
+    "name": "莲藕（水煮沥干，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Lotus root, cooked, boiled, drained, without salt"
+    ],
+    "carbs": 16.02,
+    "kcal": 66.0,
+    "protein": 1.58,
+    "fat": 0.07,
+    "basis_g": 100,
+    "original_name": "Lotus root, cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168430",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168430",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168430/nutrients",
+    "portion_options": [
+      {
+        "id": "83082",
+        "grams": 60.0,
+        "label": "0.5 杯",
+        "source_measure": "0.5 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169210",
+    "name": "竹笋（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Bamboo shoots, raw"
+    ],
+    "carbs": 5.2,
+    "kcal": 27.0,
+    "protein": 2.6,
+    "fat": 0.3,
+    "basis_g": 100,
+    "original_name": "Bamboo shoots, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169210",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169210",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169210/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169211",
+    "name": "竹笋（水煮沥干，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Bamboo shoots, cooked, boiled, drained, without salt"
+    ],
+    "fat": 0.22,
+    "carbs": 1.92,
+    "kcal": 12.0,
+    "protein": 1.53,
+    "basis_g": 100,
+    "original_name": "Bamboo shoots, cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169211",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169211",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169211/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169222",
+    "name": "长豇豆（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Yardlong bean, raw"
+    ],
+    "protein": 2.8,
+    "fat": 0.4,
+    "carbs": 8.35,
+    "kcal": 47.0,
+    "basis_g": 100,
+    "original_name": "Yardlong bean, raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169222",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169222",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169222/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169223",
+    "name": "长豇豆（水煮沥干，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Yardlong bean, cooked, boiled, drained, without salt"
+    ],
+    "fat": 0.1,
+    "carbs": 9.18,
+    "kcal": 47.0,
+    "protein": 2.53,
+    "basis_g": 100,
+    "original_name": "Yardlong bean, cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169223",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169223",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169223/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169137",
+    "name": "绿豆芽（水煮沥干，无盐）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Mung beans, mature seeds, sprouted, cooked, boiled, drained, without salt"
+    ],
+    "carbs": 4.19,
+    "kcal": 21.0,
+    "fat": 0.09,
+    "protein": 2.03,
+    "basis_g": 100,
+    "original_name": "Mung beans, mature seeds, sprouted, cooked, boiled, drained, without salt",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169137",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169137",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169137/nutrients",
+    "portion_options": [
+      {
+        "id": "84314",
+        "grams": 124.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169138",
+    "name": "炒绿豆芽（美式参考）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Mung beans, mature seeds, sprouted, cooked, stir-fried"
+    ],
+    "protein": 4.3,
+    "fat": 0.21,
+    "carbs": 10.59,
+    "kcal": 50.0,
+    "basis_g": 100,
+    "original_name": "Mung beans, mature seeds, sprouted, cooked, stir-fried",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169138",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169138",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169138/nutrients",
+    "portion_options": [
+      {
+        "id": "84315",
+        "grams": 124.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_168435",
+    "name": "炒香菇（美式参考）",
+    "category": "蔬菜",
+    "state": "cooked",
+    "aliases": [
+      "Mushrooms, shiitake, stir-fried"
+    ],
+    "carbs": 7.68,
+    "kcal": 39.0,
+    "protein": 3.45,
+    "fat": 0.35,
+    "basis_g": 100,
+    "original_name": "Mushrooms, shiitake, stir-fried",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "168435",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 168435",
+    "source_url": "https://fdc.nal.usda.gov/food-details/168435/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_170066",
+    "name": "荸荠／马蹄（生）",
+    "category": "蔬菜",
+    "state": "raw",
+    "aliases": [
+      "Waterchestnuts, chinese, (matai), raw"
+    ],
+    "carbs": 23.94,
+    "kcal": 97.0,
+    "protein": 1.4,
+    "fat": 0.1,
+    "basis_g": 100,
+    "original_name": "Waterchestnuts, chinese, (matai), raw",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "170066",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 170066",
+    "source_url": "https://fdc.nal.usda.gov/food-details/170066/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_171821",
+    "name": "馄饨汤（美国中餐馆参考）",
+    "category": "谷物薯类",
+    "state": "prepared",
+    "aliases": [
+      "Soup, wonton, Chinese restaurant"
+    ],
+    "protein": 2.08,
+    "fat": 0.26,
+    "carbs": 5.25,
+    "kcal": 32.0,
+    "basis_g": 100,
+    "original_name": "Soup, wonton, Chinese restaurant",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "171821",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 171821",
+    "source_url": "https://fdc.nal.usda.gov/food-details/171821/nutrients",
+    "portion_options": [
+      {
+        "id": "89424",
+        "grams": 223.0,
+        "label": "1 杯",
+        "source_measure": "1 cup"
+      }
+    ],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
+  },
+  {
+    "id": "usda_169773",
+    "name": "猪肉蔬菜锅贴或馄饨（冷冻未烹调）",
+    "category": "谷物薯类",
+    "state": "raw",
+    "aliases": [
+      "Potsticker or wonton, pork and vegetable, frozen, unprepared"
+    ],
+    "protein": 8.28,
+    "fat": 5.52,
+    "carbs": 13.28,
+    "kcal": 136.0,
+    "basis_g": 100,
+    "original_name": "Potsticker or wonton, pork and vegetable, frozen, unprepared",
+    "source_kind": "usda_sr_legacy",
+    "source_id": "169773",
+    "source_label": "USDA FoodData Central · SR Legacy 2018 · FDC 169773",
+    "source_url": "https://fdc.nal.usda.gov/food-details/169773/nutrients",
+    "portion_options": [],
+    "review_status": "source_imported",
+    "notes": "每100克可食部分；美国通用食材参考。中文名称为项目翻译，实际品牌、产地和烹调会有差异。"
   }
 ]

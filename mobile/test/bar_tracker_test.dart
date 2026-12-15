@@ -31,6 +31,24 @@ class _Frame extends Fake implements CameraImage {
 }
 
 void main() {
+  test('rim without a hub requires consistent frames', () {
+    final f = _Frame();
+    for (var i = 0; i < 100; i++) {
+      for (var j = 0; j < 100; j++) {
+        if ((49 - i) * (49 - i) + (50 - j) * (50 - j) < 36 * 36) {
+          f.planes.first.bytes[i * 112 + j] = 180;
+        }
+      }
+    }
+    f.marker(50);
+    final t = BarTracker();
+    for (final ms in [100, 260]) {
+      t.locate(f, 90, ms, const Offset(.5, .5));
+    }
+    expect(t.rim, true);
+    t.update(f, 90, 260);
+    expect(t.points, hasLength(1));
+  });
   test(
     'auto-location needs repeated evidence and starts a new trace after loss',
     () {

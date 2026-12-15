@@ -213,7 +213,13 @@ def test_library_search_categories_and_sources():
     assert result['items'][0]['source_id'] == '173944'
     assert result['items'][0]['basis_g'] == 100
     assert result['items'][0]['kcal'] == 89
-    assert client.get('/api/library/foods?limit=1').json()['total'] == 61
+    import json
+    from pathlib import Path
+    directory = Path(__file__).parent / 'data'
+    manifest = json.loads((directory / 'food_sources.json').read_text(encoding='utf8'))
+    assert client.get('/api/library/foods?limit=1').json()['total'] == manifest['curated_count'] + manifest['legacy_count']
+    lotus = client.get('/api/library/foods?q=莲藕').json()['items']
+    assert {(f['source_id'], f['state']) for f in lotus} == {('169250', 'raw'), ('168430', 'cooked')}
     assert len(client.get('/api/library/foods?limit=1').json()['items']) == 1
     weighted=client.get('/api/library/exercises?type=weighted').json()['total']
     bodyweight=client.get('/api/library/exercises?type=bodyweight').json()['total']

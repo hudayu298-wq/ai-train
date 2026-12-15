@@ -74,7 +74,83 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int privateViewEpoch = 0;
   int petReminderRevision = 0;
   String? petReminderText;
-  Timer? nutritionTimer;
+  Timer? nutritionTimer, messageTimer;
+  final deviceSync = DeviceSync();
+  final alerts = ValueNotifier(false);
+  int alertEpoch = 0;
+  Future<void> configureAlerts() async {
+    final epoch = ++alertEpoch;
+    messageTimer?.cancel();
+    bool active() =>
+        mounted &&
+        epoch == alertEpoch &&
+        alerts.value &&
+        authSession.user?['id'] == coachReminders.ownerId;
+    if (!active()) {
+      await coachReminders.notifications
+          .cancel(id: 1988)
+          .catchError((Object _) {});
+      return;
+    }
+    var permitted = false;
+    try {
+      permitted = await coachReminders.requestPermission();
+    } catch (_) {
+      permitted = false;
+    }
+    if (!permitted) {
+      if (active()) {
+        alerts.value = false;
+        notify('未取得通知权限');
+      }
+      return;
+    }
+    if (!active()) return;
+    var previous = <String, int>{};
+    bool fetching = false;
+    Future<void> check() async {
+      if (!active() || fetching) return;
+      fetching = true;
+      try {
+        final orders = await request('/online-coaching/orders') as List;
+        if (!active()) return;
+        final next = {
+          for (final o in orders)
+            if (o['status'] == 'active')
+              o['id'] as String: (o['unread'] ?? 0) as int,
+        };
+        if (next.entries.any((e) => e.value > (previous[e.key] ?? 0))) {
+          await coachReminders.notifications.show(
+            id: 1988,
+            title: '练伴',
+            body: '线上私教有未读消息',
+            notificationDetails: CoachReminders.details,
+            payload: 'online',
+          );
+        } else if (!next.values.any((v) => v > 0)) {
+          await coachReminders.notifications.cancel(id: 1988);
+        }
+        previous = next;
+      } catch (_) {
+        /* Retry on the next interval without exposing private content. */
+      } finally {
+        fetching = false;
+      }
+    }
+
+    messageTimer = Timer.periodic(const Duration(minutes: 1), (_) => check());
+    await check();
+  }
+
+  void onlinePage() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => OnlineCoachingPage(
+        request: (p, m, b) => request(p, method: m, body: b),
+        admin: authSession.user?['role'] == 'admin',
+        alerts: coachReminders.native ? alerts : null,
+      ),
+    ),
+  );
   int nutritionSequence = 0;
   int refreshSequence = 0;
   int appliedRefresh = 0;
@@ -116,6 +192,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    alerts.addListener(configureAlerts);
     coachReminders.addListener(remindersChanged);
     coachReminders.onOpen = openReminderDestination;
     coachReminders.onForegroundReminder = (event) {
@@ -153,6 +230,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     nutritionTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     coachReminders.removeListener(remindersChanged);
+    messageTimer?.cancel();
+    deviceSync.dispose();
+    alerts.dispose();
     coachReminders.dispose();
     for (final c in [
       age,
@@ -285,6 +365,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   void openReminderDestination(String destination) {
+    if (mounted && destination == 'online') {
+      onlinePage();
+      return;
+    }
     if (mounted) {
       setState(
         () => tab = switch (destination) {
@@ -548,6 +632,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   void normalizeSelections() {
+    authSession.cacheExercises(workoutExercises).catchError((Object _) {
+      if (mounted) notify('本机动作资料缓存失败，离线启动暂不可用');
+    });
     if (!exercises.containsKey(exercise)) {
       exercise = exercises.keys.firstOrNull ?? '';
     }
@@ -1972,14 +2059,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           title: const Text('线上私教'),
           onTap: () {
             closeNavigation();
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => OnlineCoachingPage(
-                  request: (p, m, b) => request(p, method: m, body: b),
-                  admin: authSession.user?['role'] == 'admin',
-                ),
-              ),
-            );
+            onlinePage();
           },
         ),
         ListTile(
@@ -1990,6 +2070,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => HealthDataPage(
+                  deviceSync: deviceSync,
                   request: (p, m, b) => request(p, method: m, body: b),
                 ),
               ),

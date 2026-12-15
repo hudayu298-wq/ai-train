@@ -266,6 +266,8 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
   final draftKey = authSession.workoutKey;
   final generation = authSession.sessionGeneration;
   final queued = <Map<String, dynamic>>[];
+  Map<String, dynamic>? template;
+  bool get offline => session.user == null && session.offlineExercises != null;
   bool rejected = false, unreadable = false;
   bool get current =>
       mounted &&
@@ -283,7 +285,9 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
   }
 
   String? queueOnly(List<Map<String, dynamic>> list) =>
-      list.isEmpty ? null : jsonEncode({'queue': list});
+      list.isEmpty && template == null
+      ? null
+      : jsonEncode({'queue': list, if (template != null) 'template': template});
   final duration = TextEditingController(), notes = TextEditingController();
   final entries = <_ExerciseDraft>[];
   late String day;
@@ -313,6 +317,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         .split('T')
         .first;
     selected = widget.initialExerciseId ?? widget.exercises.keys.firstOrNull;
+    session.editors++;
     restore();
   }
 
@@ -322,6 +327,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       final raw = await session.readWorkout(draftKey!, generation);
       if (!mounted || !current) return;
       final d = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map;
+      template = d['template'] as Map<String, dynamic>?;
       queued.addAll((d['queue'] as List? ?? []).cast<Map<String, dynamic>>());
       // A new live capture must not overwrite an existing unsaved workout.
       if (d['day'] != null) {
@@ -393,6 +399,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       'exercises': entries.map((e) => e.draft()).toList(),
       'pending': pending,
       'queue': queued,
+      if (template != null) 'template': template,
       'rejected': rejected,
       'live_capture_id': draftCaptureId,
       'plan_id': planId,
@@ -420,6 +427,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
 
   @override
   void dispose() {
+    session.editors--;
     duration.dispose();
     notes.dispose();
     completionNotes.dispose();
@@ -427,6 +435,41 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       e.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> saveTemplate({bool clear = false}) async {
+    if (locked) return;
+    final previous = template;
+    try {
+      final groups = clear ? [] : executionGroups();
+      setState(() {
+        busy = true;
+        template = clear
+            ? null
+            : {
+                'exercises': [
+                  for (final entry in entries)
+                    {'exercise_id': entry.id, 'sets': entry.sets.length},
+                ],
+                'execution_groups': groups,
+              };
+      });
+      await persist();
+      if (mounted && current) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(clear ? '已清除模板' : '已保存动作、组数和交替顺序，不含实绩或计划关联')),
+        );
+      }
+    } catch (e) {
+      if (current) {
+        setState(() {
+          template = previous;
+          error = '$e';
+        });
+      }
+    } finally {
+      if (current) setState(() => busy = false);
+    }
   }
 
   Future<void> defer() async {
@@ -564,6 +607,12 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       }
       await persist();
       requireCurrent();
+      if (offline) {
+        if (queued.length >= 10) throw Exception('已达到 10 次暂存上限，请先联网同步。');
+        await writeDraft(queueOnly([...queued, pending!]));
+        if (mounted && current) Navigator.of(context).pop(false);
+        return;
+      }
       final result = Map<String, dynamic>.from(
         await widget.request('/workouts', 'POST', pending),
       );
@@ -992,7 +1041,39 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                     child: Text(otherCapture ? '返回陪训，继续记录本次' : '完成'),
                   ),
                 ] else ...[
-                  const Text('记录实际完成的每一组。保存后生成复盘，并成为私教了解你的训练档案。'),
+                  Text(
+                    offline
+                        ? '离线记录中。完成后加入本机队列，联网登录后自动同步。复盘可在历史记录中发起。'
+                        : '记录实际完成的每一组。保存后生成复盘，并成为私教了解你的训练档案。',
+                  ),
+                  if (!locked && !kIsWeb && template != null)
+                    Wrap(
+                      children: [
+                        if (entries.isEmpty && planId == null)
+                          TextButton(
+                            onPressed: () {
+                              final rows = template!['exercises'] as List;
+                              if (rows.any(
+                                (r) => !widget.exercises.containsKey(
+                                  r['exercise_id'],
+                                ),
+                              )) {
+                                setState(() => error = '模板含不可用动作，请重新选择。');
+                                return;
+                              }
+                              setState(() => loadPlannedExercises(template!));
+                              changed();
+                            },
+                            child: Text(
+                              "套用离线模板 · ${(template!['exercises'] as List).length} 个动作",
+                            ),
+                          ),
+                        TextButton(
+                          onPressed: () => saveTemplate(clear: true),
+                          child: const Text('清除离线模板'),
+                        ),
+                      ],
+                    ),
                   if (restored)
                     const InfoStrip('已恢复本机未完成草稿。', icon: Icons.restore),
                   if (otherCapture)
@@ -1005,6 +1086,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                               ? '服务器未接受这条记录，请核对历史记录和计划关联。'
                               : '上次提交结果待确认，已锁定记录。重试会使用同一编号，避免重复保存。',
                         ),
+                        if (!rejected) const Text('加入后，联网登录同一账号并离开记录页时会自动同步。'),
                         if (!rejected)
                           TextButton(
                             onPressed: defer,
@@ -1329,11 +1411,20 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                     icon: const Icon(Icons.add),
                     label: const Text('添加动作'),
                   ),
+                  if (!kIsWeb && entries.isNotEmpty && !locked)
+                    TextButton(
+                      onPressed: saveTemplate,
+                      child: Text(
+                        template == null ? '将动作和组数存为离线模板' : '用当前动作和组数替换离线模板',
+                      ),
+                    ),
                   input('本次整体感受 / 恢复情况（可留空）', notes, text: true),
                   FilledButton(
-                    onPressed: busy ? null : save,
+                    onPressed: busy || offline && rejected ? null : save,
                     child: Text(
-                      busy
+                      offline
+                          ? (busy ? '保存中…' : '完成训练并加入自动同步队列')
+                          : busy
                           ? '保存与复盘中…'
                           : pending == null
                           ? '完成训练并生成复盘'

@@ -61,7 +61,7 @@ class CoachReminders extends ChangeNotifier {
           ),
         ),
       );
-      for (final id in ownedIds) {
+      for (final id in [...ownedIds, 1988]) {
         await plugin.cancel(id: id);
       }
     }

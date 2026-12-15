@@ -13,6 +13,15 @@ except ImportError:
     from services import knowledge_store as kb, research_store as store, prompt_registry, knowledge_retrieval, retrieval_benchmark
 
 
+def direction(text):
+    import re
+    if re.search('不|无|未|可能|尚|否|并非', text):
+        return 0
+    up = bool(re.search('提高|增加|提升|升高', text))
+    down = bool(re.search('降低|下降|减少|减轻', text))
+    return int(up) - int(down)
+
+
 def scope_checks(items, papers):
     """Surface review candidates only, never infer a scientific conclusion."""
     pairs = []
@@ -28,10 +37,11 @@ def scope_checks(items, papers):
             continue
         shared, entry = best
         population = str(paper.get('population') or '').strip()
-        if population and population in entry.get('population', []):
+        opposite = direction(entry['summary']) * direction(paper['claim']) == -1
+        if not opposite and population and population in entry.get('population', []):
             continue
         pairs.append({'paper_id': paper['id'], 'foundation_id': entry['id'],
-                      'shared_terms': shared[:4], 'reason': 'population_needs_review'})
+                      'shared_terms': shared[:4], 'reason': 'direction_needs_review' if opposite else 'population_needs_review'})
         if len(pairs) == 5:
             break
     return pairs

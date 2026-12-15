@@ -13,6 +13,12 @@ class BarTracker {
   Offset? _candidate;
   int _candidateAt = -1000;
   bool automatic = false;
+  bool rim = false;
+  bool _candidateRim = false;
+  double get spread => points.isEmpty
+      ? 0
+      : points.map((p) => p.dx).reduce(math.max) -
+            points.map((p) => p.dx).reduce(math.min);
 
   /// Look for a unique high-contrast circular hub near a visible wrist or
   /// shoulder. Require a second frame and never bridge gaps in the path.
@@ -62,6 +68,50 @@ class BarTracker {
         }
       }
     }
+    // When no hub is visible, vote across the outer plate edge. The
+    // centre must have local texture for subsequent patch tracking.
+    final rims = <(int, int, int)>[];
+    if (!hits.any((hit) => hit.$1 >= 1000)) {
+      for (int y = ay - 40; y <= ay + 40; y += 4) {
+        for (int x = ax - 40; x <= ax + 40; x += 4) {
+          for (final r in [28, 36, 44, 56, 72, 92, 116]) {
+            if (x < r + 4 || y < r + 4 || x >= w - r - 4 || y >= h - r - 4) {
+              continue;
+            }
+            final d = (r * .707).round();
+            var dark = 0, light = 0, score = 0;
+            for (final (i, j) in [
+              (r, 0),
+              (-r, 0),
+              (0, r),
+              (0, -r),
+              (d, d),
+              (-d, d),
+              (d, -d),
+              (-d, -d),
+            ]) {
+              final delta =
+                  at(x + i - i.sign * 4, y + j - j.sign * 4) -
+                  at(x + i + i.sign * 4, y + j + j.sign * 4);
+              if (delta > 40) light++;
+              if (delta < -40) dark++;
+              score += delta.abs();
+            }
+            if (light >= 7 || dark >= 7) rims.add((score, x, y));
+          }
+        }
+      }
+    }
+    final useRim =
+        rims.isNotEmpty &&
+        (hits.isEmpty ||
+            rims.map((p) => p.$1).reduce(math.max) >
+                hits.map((p) => p.$1).reduce(math.max) * 1.25);
+    if (useRim) {
+      hits
+        ..clear()
+        ..addAll(rims);
+    }
     int distance((int, int, int) p) => (p.$2 - ax).abs() + (p.$3 - ay).abs();
     hits.sort(
       (a, b) => b.$1 != a.$1
@@ -83,17 +133,21 @@ class BarTracker {
     }
     final next = Offset(best.$2 / w, best.$3 / h);
     if (previous == null ||
+        _candidateRim != useRim ||
         gap > 450 ||
         ((previous.dx - next.dx) * w).abs() > 12 ||
         ((previous.dy - next.dy) * h).abs() > 24) {
+      _candidateRim = useRim;
       _candidate = next;
       return;
     }
     reset(next);
+    rim = useRim;
     automatic = true;
   }
 
   void reset([Offset? start]) {
+    rim = false;
     automatic = false;
     _candidate = null;
     _candidateAt = -1000;

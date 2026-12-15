@@ -20,7 +20,7 @@
 
 ### 食物来源与餐照草稿
 
-初始目录有 57 条 [USDA FoodData Central SR Legacy](https://fdc.nal.usda.gov/data-documentation/) 记录和 4 条保留的旧示例 ID。31 个参考份量来自同一记录的官方份量克重，只回填可编辑克重并标为估算。生熟状态、份量来源和原食物快照保持独立。
+初始目录有 74 条 [USDA FoodData Central SR Legacy](https://fdc.nal.usda.gov/data-documentation/) 记录和 4 条保留的旧示例 ID。38 个参考份量来自同一记录的官方份量克重，只回填可编辑克重并标为估算。生熟状态、份量来源和原食物快照保持独立。
 
 `POST /api/nutrition/meal-photo/analyze` 要求当次同意发送。识别前重新编码图像去除元数据；视觉服务只返回可核对的候选、份量和不确定性。匹配限于有来源的公共目录 ID。关闭或无结果可选手工记录。餐照候选不自动入库，核对食物与可食克重后经 `POST /api/meals` 保存，统一走确定性营养计算。
 

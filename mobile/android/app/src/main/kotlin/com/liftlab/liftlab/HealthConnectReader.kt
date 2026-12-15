@@ -41,7 +41,7 @@ internal object HealthConnectReader {
     fun available(context: Context): Boolean =
         context.getSystemService(HealthConnectManager::class.java) != null
 
-    fun read(context: Context, done: (List<Map<String, Any>>?, String?) -> Unit) {
+    fun read(context: Context, metrics: Set<String>? = null, done: (List<Map<String, Any>>?, String?) -> Unit) {
         val manager = context.getSystemService(HealthConnectManager::class.java)
         if (manager == null) {
             done(null, "unavailable")
@@ -55,7 +55,15 @@ internal object HealthConnectReader {
             Source(HealthPermissions.READ_HEART_RATE_VARIABILITY, HeartRateVariabilityRmssdRecord::class.java) {
                 observation("hrv_rmssd_ms", "ms", it.heartRateVariabilityMillis, 1.0, 500.0, it.time, it.metadata)
             },
-        ).filter { context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED }
+        ).filter {
+            val metric = when (it.permission) {
+                HealthPermissions.READ_SLEEP -> "sleep_hours"
+                HealthPermissions.READ_RESTING_HEART_RATE -> "resting_hr_bpm"
+                else -> "hrv_rmssd_ms"
+            }
+            (metrics == null || metric in metrics) &&
+                context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED
+        }
         if (sources.isEmpty()) {
             done(null, "permission_denied")
             return

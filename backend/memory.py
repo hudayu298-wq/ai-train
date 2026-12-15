@@ -474,13 +474,35 @@ def distinct_memories(rows):
             yield row
 
 
+def chat_recall(rows, ordered, query):
+    # Same authorization/filtering as lexical recall. Never persist embeddings.
+    import os
+    if not query.strip() or os.getenv('KNOWLEDGE_RETRIEVAL_MODE') == 'bm25':
+        return ordered
+    candidates = [r for r in rows if r['domain'] in ('training', 'plan') and r['status'] == 'current']
+    candidates.sort(key=lambda r: r.get('valid_from') or '', reverse=True)
+    if not candidates:
+        return ordered
+    status, keys, _ = related_memories(query[:320], candidates[:12], {}, min_score=0.60)
+    if status != 'local' or not keys:
+        return ordered
+    by_key = {digest(r): r for r in candidates[:12]}
+    selected = [by_key[k] for k in keys[:2] if k in by_key]
+    # Keep the two strongest exact matches ahead of semantic suggestions.
+    return ordered[:2] + [r for r in selected if r not in ordered[:2]] + [
+        r for r in ordered[2:] if r not in selected]
+
+
 def context(db, profile, labels, query, related, *, purpose='chat', day=None, allowed_domains=None):
     exercise_id = related[0]['id'] if len(related) == 1 else None
     rows = select_items(db, profile, labels, query=query, exercise_id=exercise_id, day=day, purpose=purpose, allowed_domains=allowed_domains)
     current_turns = {row['id'] for row in recent_window(db, exclusions(db), access=current_access(db))} if purpose == 'chat' else set()
     result, used = [], 0
     summarized_turns = set()
+    rows = list(rows)
     ordered = ranked(rows, query, context=True, exercise_id=exercise_id, purpose=purpose)
+    if purpose == 'chat' and any(word in query for word in ('训练', '动作', '上次', '计划', '练过', '练了', '重量')):
+        ordered = chat_recall(rows, ordered, query)
     for row in distinct_memories(ordered):
         if row['domain'] == 'profile' and row['status'] == 'current':
             continue  # Already supplied in known_profile.
@@ -626,7 +648,7 @@ def detail_row(db, row):
 _semantic_slot = BoundedSemaphore(1)
 
 
-def related_memories(query, candidates, saved):
+def related_memories(query, candidates, saved, *, min_score=0.0):
     """Only locally encoded passages may be reused. Never cache a query vector."""
     if not candidates:
         return 'empty', [], {}
@@ -652,7 +674,7 @@ def related_memories(query, candidates, saved):
         order = sorted(range(len(scores)), key=lambda i: -scores[i])
         index = {key: value for key, value, row in zip(keys, vectors, candidates, strict=True)
                  if row['domain'] in ('plan', 'training') and row['status'] == 'current'}
-        return 'local', [keys[i] for i in order if scores[i] > 0], {'model': model, 'vectors': index}
+        return 'local', [keys[i] for i in order if scores[i] > min_score], {'model': model, 'vectors': index}
     except (ImportError, OSError, ValueError, RuntimeError):
         return 'unavailable', [], {}
     finally:

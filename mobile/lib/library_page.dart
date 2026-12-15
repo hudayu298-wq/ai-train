@@ -750,6 +750,42 @@ class _LibraryPageState extends State<LibraryPage> {
                                     Text('原始名称：${e['original_name']}'),
                                   if (e['classification']?['status'] ==
                                       'needs_review') ...[
+                                    if (widget.canManage)
+                                      TextButton.icon(
+                                        icon: const Icon(Icons.copy),
+                                        label: const Text('复制待复核资料'),
+                                        onPressed: () async {
+                                          await Clipboard.setData(
+                                            ClipboardData(
+                                              text:
+                                                  const JsonEncoder.withIndent(
+                                                    '  ',
+                                                  ).convert({
+                                                    for (final key in [
+                                                      'id',
+                                                      'name',
+                                                      'original_name',
+                                                      'equipment',
+                                                      'movement_pattern',
+                                                      'joint_action_categories',
+                                                      'primary_muscles',
+                                                      'classification',
+                                                    ])
+                                                      key: e[key],
+                                                  }),
+                                            ),
+                                          );
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text('已复制资料，审核状态未改变'),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                      ),
                                     SelectableText("动作编号 · ${e['id']}"),
                                     Text(
                                       "推断分类 · ${(e['joint_action_categories'] as List? ?? []).join('、')}",

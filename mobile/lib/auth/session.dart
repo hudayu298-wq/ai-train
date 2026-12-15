@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -40,7 +42,7 @@ class AuthSession extends ChangeNotifier {
   }
 
   String? get workoutKey =>
-      user?['id'] == null ? null : 'workout.v2.$apiBase.${user!['id']}';
+      user?['id'] == null ? _offlineKey : 'workout.v2.$apiBase.${user!['id']}';
   int get sessionGeneration => _generation;
   String? _webWorkout;
   Future<void>? _workoutWrites;
@@ -72,6 +74,74 @@ class AuthSession extends ChangeNotifier {
     });
     _workoutWrites = task.catchError((Object _) {});
     return task;
+  }
+
+  String? _offlineKey;
+  Map<String, Map<String, dynamic>>? offlineExercises;
+  String get _index => 'offline.catalog.v1.$apiBase';
+  String get _binding => sha256.convert(utf8.encode(_refresh!)).toString();
+
+  Future<void> cacheExercises(
+    Map<String, Map<String, dynamic>> exercises,
+  ) async {
+    if (kIsWeb || user == null || _refresh == null || exercises.isEmpty) return;
+    await storage.write(
+      key: _index,
+      value: jsonEncode({
+        'binding': _binding,
+        'owner': workoutKey,
+        'until': DateTime.now()
+            .add(const Duration(days: 7))
+            .millisecondsSinceEpoch,
+        'items': {
+          for (final e in exercises.entries)
+            e.key: {
+              for (final field in ['name', 'movement_pattern', 'weight_basis'])
+                field: e.value[field],
+            },
+        },
+      }),
+    );
+  }
+
+  Future<void> _offline() async {
+    final raw = await storage.read(key: _index);
+    if (raw == null || _refresh == null || user != null) return;
+    final data = jsonDecode(raw) as Map;
+    if (data['binding'] != _binding ||
+        data['until'] <= DateTime.now().millisecondsSinceEpoch) {
+      return;
+    }
+    offlineExercises = Map<String, Map<String, dynamic>>.from(data['items']);
+    _offlineKey = data['owner'] as String;
+  }
+
+  int editors = 0;
+  Future<void>? _sync;
+  Future<void> syncWorkouts() =>
+      _sync ??= _drain().whenComplete(() => _sync = null);
+  Future<void> _drain() async {
+    final key = workoutKey, generation = _generation;
+    if (key == null || user == null || editors > 0) return;
+    for (var i = 0; i < 10; i++) {
+      final raw = await readWorkout(key, generation);
+      if (raw == null || editors > 0) return;
+      final draft = jsonDecode(raw) as Map;
+      final queue = draft['queue'] as List?;
+      if (queue == null || queue.isEmpty) return;
+      final item = queue.first as Map;
+      final id = item['request_id'];
+      if (id is! String || id.isEmpty) return;
+      final response = await request(
+        '/workouts',
+        method: 'POST',
+        body: item,
+      ).timeout(const Duration(seconds: 40));
+      if (response is! Map || response['id'] != 'workout-$id') return;
+      if (await readWorkout(key, generation) != raw || editors > 0) return;
+      queue.removeAt(0);
+      await storeWorkout(key, generation, jsonEncode(draft));
+    }
   }
 
   String get _key => 'liftlab.refresh.v1.$apiBase';
@@ -106,10 +176,20 @@ class AuthSession extends ChangeNotifier {
   }
 
   Future<void> restore() async {
+    _offlineKey = null;
+    offlineExercises = null;
     try {
       // Browser preview deliberately keeps refresh credentials in memory only.
       _refresh = kIsWeb ? null : await storage.read(key: _key);
-      if (_refresh != null) await _rotate();
+      if (_refresh != null) {
+        try {
+          await _rotate();
+        } on http.ClientException {
+          await _offline();
+        } on TimeoutException {
+          await _offline();
+        }
+      }
     } catch (_) {
       restoreError = '自动登录暂不可用，请重新登录';
     } finally {
@@ -122,6 +202,9 @@ class AuthSession extends ChangeNotifier {
     Map<String, dynamic> result, {
     bool refreshed = false,
   }) async {
+    final previousBinding = refreshed && _refresh != null ? _binding : null;
+    _offlineKey = null;
+    offlineExercises = null;
     if (!refreshed) _generation++;
     _access = result['access_token'] as String;
     _refresh = result['refresh_token'] as String;
@@ -136,6 +219,21 @@ class AuthSession extends ChangeNotifier {
       } catch (_) {
         await clear();
         throw Exception('无法安全保存登录状态，请检查设备安全存储');
+      }
+    }
+    if (!kIsWeb && previousBinding != null) {
+      try {
+        final raw = await storage.read(key: _index);
+        if (raw != null && _refresh != null) {
+          final data = jsonDecode(raw) as Map;
+          if (data['owner'] == workoutKey &&
+              data['binding'] == previousBinding) {
+            data['binding'] = _binding;
+            await storage.write(key: _index, value: jsonEncode(data));
+          }
+        }
+      } catch (_) {
+        /* A stale cache is rejected at offline startup. */
       }
     }
     notifyListeners();
@@ -224,11 +322,14 @@ class AuthSession extends ChangeNotifier {
     final draft = mealKey;
     final workout = workoutKey;
     _generation++;
+    _offlineKey = null;
+    offlineExercises = null;
     _access = _refresh = null;
     user = null;
     try {
       await Future.wait([
         if (!kIsWeb) storage.delete(key: _key),
+        if (!kIsWeb) storage.delete(key: _index),
         if (draft != null) storeMeal(draft, null),
         if (workout != null) storeWorkout(workout, _generation, null),
       ]);

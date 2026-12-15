@@ -230,6 +230,14 @@ def test_knowledge_jobs_share_evaluation_budget():
     assert client.post(f'/api/knowledge/bundles/{version}/evaluate',json={}).status_code==429
 
 
+def test_opposite_directions_are_review_hints_only():
+    from knowledge import scope_checks
+    base = [dict(id='f', title='力量训练肌肉力量', summary='增加肌肉力量', population=['甲'])]
+    paper = dict(id='p', title='力量训练肌肉力量', claim='降低肌肉力量', population='甲')
+    assert scope_checks(base, [paper])[0]['reason'] == 'direction_needs_review'
+    assert not scope_checks(base, [{**paper, 'claim': '未降低肌肉力量'}])
+
+
 def test_scope_checks_only_flag_matching_topics_for_manual_review():
     from knowledge import scope_checks
     base = [{'id': 'b', 'title': '训练周期', 'summary': '训练周期安排', 'population': ['甲组']}]

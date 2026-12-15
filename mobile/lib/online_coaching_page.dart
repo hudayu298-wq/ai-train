@@ -30,9 +30,11 @@ class OnlineCoachingPage extends StatefulWidget {
     super.key,
     required this.request,
     this.admin = false,
+    this.alerts,
   });
   final FitnessRequest request;
   final bool admin;
+  final ValueNotifier<bool>? alerts;
   @override
   State<OnlineCoachingPage> createState() => _OnlineCoachingPageState();
 }
@@ -298,6 +300,18 @@ class _OnlineCoachingPageState extends State<OnlineCoachingPage> {
                         padding: EdgeInsets.symmetric(vertical: 12),
                         child: Text('AI提供分析，教练给出人工建议，由你决定是否调整计划。本模块暂不收款。'),
                       ),
+                      if (widget.alerts != null)
+                        ValueListenableBuilder<bool>(
+                          valueListenable: widget.alerts!,
+                          builder: (context, value, _) => SwitchListTile(
+                            title: const Text('本次登录的新消息提醒'),
+                            subtitle: const Text(
+                              '应用运行期间每分钟检查，系统暂停应用时可能延迟。通知不显示正文。',
+                            ),
+                            value: value,
+                            onChanged: (v) => widget.alerts!.value = v,
+                          ),
+                        ),
                       if (!busy && error == null && coaches.isEmpty)
                         const ListTile(
                           title: Text('暂无可接单教练'),

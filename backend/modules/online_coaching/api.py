@@ -37,7 +37,14 @@ class Review(Input):
     request_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
 
 
+class TextAttachment(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(pattern=r'^[^/\\:\x00-\x1f]{1,90}\.(txt|csv|md)$')
+    content: str = Field(min_length=1, max_length=8192, pattern=r'^[^\x00]+$')
+
+
 class Message(Input):
+    attachment: TextAttachment | None = None
     text: str = Field(min_length=1, max_length=2000)
     request_id: str = Field(pattern=r'^[0-9a-f]{32}$')
     revision: str = Field(min_length=1, max_length=64)
@@ -64,6 +71,8 @@ def seen_key(uid, key):
 
 def message_view(payload, message_id, db=None, uid=None, order=None):
     attachment = {}
+    if payload.get('attachment'):
+        attachment['attachment'] = payload['attachment']
     if payload['author_id'] == d.owner() and payload.get('request_id'):
         attachment['request_id'] = payload['request_id']
     if payload.get('video_id') and order and 'videos' in order['scopes']:
@@ -357,7 +366,10 @@ def router(connection, data):
             identity = f'{key}:{d.owner()}:{body.request_id}'
             message_id = hashlib.sha256(identity.encode()).hexdigest()[:32]
             saved = read(db, uid, 'coaching_message', message_id)
+            attachment = body.attachment.model_dump() if body.attachment else None
             if saved:
+                if saved.get('attachment') != attachment:
+                    raise HTTPException(409, '附件已变化，请重新发送')
                 if saved['text'] != body.text or saved.get('video_id') != body.video_id:
                     raise HTTPException(409, '发送内容已变化，请重新发送')
                 return message_view(saved, message_id, db, uid, order)
@@ -366,6 +378,8 @@ def router(connection, data):
                 'sender': 'student' if uid == d.owner() else 'coach',
                 'created_at': d.now().isoformat(),
             }
+            if attachment:
+                payload['attachment'] = attachment
             if body.video_id:
                 payload['video_id'] = body.video_id
             db.conn.execute(d.records_table.insert().values(

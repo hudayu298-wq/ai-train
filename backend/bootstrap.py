@@ -17,11 +17,13 @@ def create_app():
     try:
         from . import legacy_api as api
         from .modules.nutrition.api import router as nutrition_router
+        from .modules.training.api import router as training_router
         from .modules.recovery.api import router as recovery_router
         from .modules.online_coaching.api import router as online_coaching_router
     except ImportError:
         import legacy_api as api
         from modules.nutrition.api import router as nutrition_router
+        from modules.training.api import router as training_router
         from modules.recovery.api import router as recovery_router
         from modules.online_coaching.api import router as online_coaching_router
 
@@ -51,6 +53,7 @@ def create_app():
     app.include_router(api.library.router(connection))
     app.include_router(api.strength_profile.router(connection))
     app.include_router(api.router)
+    app.include_router(training_router(connection, api.require_weighted))
     app.include_router(nutrition_router(api.nutrition))
     app.include_router(api.health_data.router(connection))
     app.include_router(recovery_router(connection))

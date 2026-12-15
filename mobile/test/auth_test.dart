@@ -23,6 +23,91 @@ Map<String, dynamic> token({String access = 'access', int expires = 900}) => {
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
+  test(
+    'rotated refresh preserves catalog, unauthorized sessions cannot open it',
+    () async {
+      final first = AuthSession();
+      await first.accept(token());
+      await first.cacheExercises({
+        'bench': {'name': '卧推'},
+      });
+      final rotated = AuthSession(
+        client: MockClient(
+          (_) async => http.Response(jsonEncode(token(access: 'rotated')), 200),
+        ),
+      );
+      await rotated.restore();
+      final offline = AuthSession(
+        client: MockClient((_) async => throw http.ClientException('offline')),
+      );
+      await offline.restore();
+      expect(offline.offlineExercises!.keys, ['bench']);
+      final failed = AuthSession(
+        client: MockClient((_) async => http.Response('{}', 401)),
+      );
+      await failed.restore();
+      expect(failed.offlineExercises, isNull);
+      await offline.restore();
+      expect(offline.offlineExercises, isNull);
+    },
+  );
+
+  test('offline restore is restricted to cached catalog and owner', () async {
+    final online = AuthSession();
+    await online.accept(token());
+    await online.cacheExercises({
+      'squat': {'name': '深蹲', 'private': 'no'},
+    });
+    final offline = AuthSession(
+      client: MockClient((_) async => throw http.ClientException('offline')),
+    );
+    await offline.restore();
+    expect(offline.user, isNull);
+    expect(offline.workoutKey, online.workoutKey);
+    expect(offline.offlineExercises!['squat']!['name'], '深蹲');
+    expect(offline.offlineExercises!['squat']!.containsKey('private'), false);
+    await online.accept(token(access: 'changed'));
+    final other = AuthSession(client: offline.client);
+    await other.restore();
+    expect(other.offlineExercises, isNull);
+  });
+
+  test(
+    'auto sync preserves active drafts and only drops matching receipts',
+    () async {
+      var calls = 0;
+      final s = AuthSession(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({'id': ++calls == 1 ? 'bad' : 'workout-a'}),
+            200,
+          ),
+        ),
+      );
+      await s.accept(token());
+      final key = s.workoutKey!, g = s.sessionGeneration;
+      final raw = jsonEncode({
+        'queue': [
+          {'request_id': 'a'},
+        ],
+        'day': 'today',
+      });
+      await s.storeWorkout(key, g, raw);
+      s.editors++;
+      await s.syncWorkouts();
+      expect(calls, 0);
+      s.editors--;
+      await s.syncWorkouts();
+      expect(await s.readWorkout(key, g), raw);
+      await Future.wait([s.syncWorkouts(), s.syncWorkouts()]);
+      expect(calls, 2);
+      expect(jsonDecode((await s.readWorkout(key, g))!), {
+        'day': 'today',
+        'queue': [],
+      });
+    },
+  );
+
   testWidgets('startup plugin failure shows retry and can recover to login', (
     tester,
   ) async {

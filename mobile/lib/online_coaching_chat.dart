@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 
 import 'api_failure.dart';
 import 'request_id.dart';
@@ -49,6 +52,40 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
   String? _requestId;
   String? _attemptText, _seen, _marking;
   Map? _video;
+  Map<String, String>? _attachment;
+  Future<void> _chooseNote() async {
+    final revision = _revision;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['txt', 'csv', 'md'],
+        withReadStream: true,
+      );
+      if (!mounted || picked == null) return;
+      final file = picked.files.single;
+      if (file.size > 8192 || file.readStream == null) {
+        throw const FormatException();
+      }
+      final bytes = <int>[];
+      await for (final chunk in file.readStream!) {
+        if (bytes.length + chunk.length > 8192) throw const FormatException();
+        bytes.addAll(chunk);
+      }
+      final content = utf8.decode(bytes);
+      if (content.trim().isEmpty || content.contains('\x00')) {
+        throw const FormatException();
+      }
+      if (!mounted || _sending || revision != _revision) return;
+      setState(() {
+        _attachment = {'name': file.name, 'content': content};
+        _requestId = null;
+        _sendError = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _sendError = '请选择 8 KB 以内、UTF-8 编码的文本文件');
+    }
+  }
+
   Route<dynamic>? _picker;
 
   Future<void> _openVideo(String id) async {
@@ -182,6 +219,7 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
   }
 
   void _clearDraft() {
+    _attachment = null;
     _composer.clear();
     _video = null;
     _requestId = null;
@@ -252,7 +290,9 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
               (row) =>
                   row['mine'] == true &&
                   row['request_id'] == _requestId &&
-                  row['text'] == _attemptText,
+                  row['text'] == _attemptText &&
+                  row['attachment']?['name'] == _attachment?['name'] &&
+                  row['attachment']?['content'] == _attachment?['content'],
             )) {
           _clearDraft();
         }
@@ -293,6 +333,7 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
     try {
       await widget.request(widget.path, 'POST', {
         'text': text,
+        if (_attachment != null) 'attachment': _attachment,
         if (_video != null) 'video_id': _video!['id'],
         'request_id': _requestId,
         'revision': revision,
@@ -344,6 +385,11 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
                 '${mine ? '我' : widget.peer}$timestamp',
                 style: Theme.of(context).textTheme.labelSmall,
               ),
+              if (message['attachment'] != null)
+                ExpansionTile(
+                  title: Text(message['attachment']['name']),
+                  children: [SelectableText(message['attachment']['content'])],
+                ),
               if (message['video'] != null && widget.videoBuilder != null)
                 TextButton.icon(
                   onPressed: () => _openVideo(message['video']['id']),
@@ -459,6 +505,23 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
                       ),
               ),
               if (_verified) ...[
+                if (_attachment != null)
+                  ExpansionTile(
+                    title: Text('待发送 · ${_attachment!['name']}'),
+                    subtitle: const Text('展开核对，发送后对方可查看和复制'),
+                    children: [
+                      SelectableText(_attachment!['content']!),
+                      TextButton(
+                        onPressed: _sending
+                            ? null
+                            : () => setState(() {
+                                _attachment = null;
+                                _requestId = null;
+                              }),
+                        child: const Text('移除附件'),
+                      ),
+                    ],
+                  ),
                 if (_video != null)
                   InputChip(
                     label: Text("已授权视频 · ${_video!['exercise_id'] ?? ''}"),
@@ -484,6 +547,11 @@ class _OnlineCoachingChatState extends State<OnlineCoachingChat> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      IconButton(
+                        onPressed: _sending ? null : _chooseNote,
+                        tooltip: '添加文本附件（TXT、CSV、MD）',
+                        icon: const Icon(Icons.note_add_outlined),
+                      ),
                       if (widget.allowVideo)
                         IconButton(
                           onPressed: _sending ? null : _chooseVideo,

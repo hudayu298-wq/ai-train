@@ -105,15 +105,6 @@ class Profile(BaseModel):
     restrictions: str = Field(default='', max_length=1000)
 
 
-class Training(BaseModel):
-    exercise_id: str
-    weight_kg: float = Field(ge=0, le=500)
-    sets: int = Field(ge=1, le=20)
-    reps: int = Field(ge=1, le=100)
-    rpe: float = Field(ge=1, le=10)
-    pain: bool = False
-    day: date = Field(default_factory=date.today)
-
 class RMRecord(BaseModel):
     exercise_id: str = Field(min_length=1, max_length=80)
     weight_kg: float = Field(gt=0, le=500)
@@ -708,28 +699,6 @@ def get_plans():
         and (not p.get('effective_until') or p['effective_until'] >= nutrition_today().isoformat())]
 
 
-@router.post('/api/training')
-def add_training(training: Training):
-    selected = require_weighted(training.exercise_id)
-    return save('training', {**training.model_dump(mode='json'), 'name': selected['name'], 'weight_basis': selected['weight_basis'],
-        'feedback': '记录到不适，请停止自动加重并寻求专业评估。' if training.pain else '已记录；当前版本不会自动增加重量。'})
-
-@router.delete('/api/training/{record_id}')
-def delete_legacy_training(record_id:str):
-    with connection() as db:
-        db.lock_user()
-        row=db.read('training',record_id)
-        if not row:raise HTTPException(404,'训练记录不存在')
-        if row.get('workout_id'):raise HTTPException(409,'逐组记录属于整次训练，请在训练记录中删除整次训练')
-        db.remove('training',record_id)
-        workouts.refresh_summaries(db)
-        privacy.invalidate(db,reason='legacy_training_source_deleted',domains={'training'})
-    return {'deleted':True}
-
-@router.get('/api/training')
-def get_training():
-    return records('training')
-
 def coach_context(message, *, include_foundation=True, include_evidence=True, sections=None, purpose='chat'):
     def wanted(key):return sections is None or key in sections
     needs_exercises = wanted('exercise_catalog') or wanted('related_exercise_details') or (
@@ -769,7 +738,7 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
     if wanted('current_plan'):
         data['current_plan'] = [plan for plan in get_plans()[:1] if 'plan-' + plan['id'] not in blocked]
     if wanted('recent_training'):
-        data['recent_training'] = [row for row in get_training() if row['id'] not in hidden
+        data['recent_training'] = [row for row in records('training') if row['id'] not in hidden
                                    and row.get('workout_id') not in hidden][:5]
     if wanted('exercise_catalog'):
         data['exercise_catalog']=[{k:e.get(k) for k in

@@ -531,12 +531,12 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
               !tracking
                   ? '开启后点选杠铃片中心。仅在内存中比对图块，不参与计次、姿态判断或保存。'
                   : autoLocate && tracker.seed == null
-                  ? '正在寻找清晰的圆形标记，可随时点选。重新定位后另起轨迹。'
+                  ? '正在寻找圆形标记或杠铃片外缘，可随时点选。重新定位后另起轨迹。'
                   : tracker.lost
                   ? '跟踪中断。画面不清或存在相似位置，请重新点选。'
                   : tracker.seed == null
                   ? '固定手机，点按画面中的杠铃片中心。'
-                  : '${tracker.automatic ? '自动候选 · ' : ''}最近 ${tracker.points.length} 帧 · 绿线为图块移动路径，可能漂移。点击重新定位。',
+                  : '${tracker.automatic ? '自动候选 · ' : ''}最近 ${tracker.points.length} 帧 · 横向跨度占画宽 ${(tracker.spread * 100).toStringAsFixed(1)}% · ${tracker.rim ? '片缘候选' : '图块'}可能漂移。点击重新定位。',
             ),
             value: tracking,
             onChanged: (value) => setState(() {
@@ -547,8 +547,8 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
           ),
         if (canTrack && tracking)
           SwitchListTile(
-            title: const Text('自动寻找杠铃片标记'),
-            subtitle: const Text('在手腕或肩附近寻找高对比圆形图案，可能误选。请核对位置，点按画面可手动修正。'),
+            title: const Text('自动寻找杠铃片或标记'),
+            subtitle: const Text('在手腕或肩附近寻找高对比圆形图案或完整片缘，可能误选。请核对位置，点按画面可手动修正。'),
             value: autoLocate,
             onChanged: (v) => setState(() {
               autoLocate = v;

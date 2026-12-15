@@ -10,8 +10,8 @@ from backend.services import prompt_registry
 ROOT = Path(__file__).resolve().parent
 
 
-def test_nutrition_does_not_import_http_entry_or_legacy_module():
-    for path in (ROOT / 'modules/nutrition').glob('*.py'):
+def test_modules_do_not_import_http_entry_or_legacy_module():
+    for path in (ROOT / 'modules').rglob('*.py'):
         tree = ast.parse(path.read_text(encoding='utf-8'))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
