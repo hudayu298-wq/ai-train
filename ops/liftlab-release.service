@@ -1,0 +1,13 @@
+[Unit]
+Description=Check owner-published LiftLab release requests
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/var/lib/liftlab-release
+ExecStart=/usr/bin/python3 -I /usr/local/lib/liftlab-release/liftlab_release.py
+TimeoutStartSec=35min
+StandardOutput=journal
+StandardError=journal

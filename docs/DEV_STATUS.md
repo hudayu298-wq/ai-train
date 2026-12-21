@@ -1,6 +1,6 @@
 # 开发状态与未完成工作
 
-更新时间：2026-12-15。最新本地增量及测试详见文末。应用装配/共享测试/营养模块拆分及Codex Cloud安装脚本已推送GitHub main；开发环境收尾验证见本文末。此前本地服务/Web/Redis/V2的记录仅是历史回执，本轮未重启或重新激活。生产云端最后回执仍为0.4.0加密码/目录定向更新，外部决策实调仍待办。Codex Cloud开发环境与生产服务器分别记录。
+更新时间为 2026-12-21。华为云后端已部署 main 的 6602513，保留原 Web 和 APK。发布与测试回执见文末。外部决策实调仍待办。Codex Cloud 开发环境与生产服务器分别记录。
 
 历史失败、测试、APK、部署和隐私/PG验收的完整正文已移至[历史证据](history/DEV_STATUS_THROUGH_2026_11_29.md)，未删除或改写通过门槛。日常开发先读[模块地图](MODULE_MAP.md)，不必加载全部历史。
 
@@ -352,3 +352,26 @@ Web 首次构建中断，重跑 JS release 成功，基路径 /app/，仍有 Was
 - Flutter 全量 180 项通过，flutter analyze --no-pub 无问题。flutter build web --release --base-href /app/ --no-pub 成功。flutter_tts 4.2.5 的 WebAssembly 预检报告 3 处 JS 互操作兼容性提醒，本次使用常规 JavaScript 产物。scripts/check_cloud_web.py 启动临时本机 ASGI 服务，健康接口、首页跳转、入口与两个脚本内容、私有接口登录要求均通过，监听已停止。
 - check-models 对固定的本地向量和重排模型执行实际 CPU 推理通过，未评测召回质量。未验证外部付费模型、真实 Redis、第三方登录、浏览器运行效果、真机动作识别与 Health Connect，未执行生产网络或反向代理验收。未提交、推送、打 APK 或部署。
 - python3.12 scripts/cloud_workspace.py test（隔离 SQLite / BM25，backend 与 tests）全仓 468 通过、4 跳过。逐项核对 XML，4 项均为上述 PostgreSQL 并发用例，已在临时集群补跑通过。全仓收集后新增的 13 项单独执行，与首批 XML 无重叠。后端和工具按用例去重共 485 项通过，连同 Flutter 共 665 项。执行记录在本地忽略目录 .tools/r17/，git diff --check 按混合行尾检查通过。
+
+
+## 2026-12-21 本地主分支同步
+
+本地 main 从 d7fa38a 快进至 6602513，远端 master 仍为 d7fa38a。通过 GitHub API 和源码归档核对提交与文件树哈希。未运行前后端测试、模型评测或发布验收，未构建、部署或激活知识库。
+
+同日修复本机仓库 origin 代理配置。git fetch origin 和 git pull --ff-only 均成功，main 与 origin/main 的提交差异为 0。仅调整本地 Git 配置，未运行业务测试或部署。
+
+## 2026-12-21 华为云部署通路核验
+
+Codex Cloud 会话报告 SSH 被拒绝、无部署密钥且私有 HTTPS 被代理拦截。本机使用已有 SSH 配置成功连接。通过服务器 Tailscale userspace 和 TLS 校验确认健康接口 200、匿名资料接口 401。线上仍指向 20261102T140405474818Z-1cecbe777f41，PG 迁移版本 0003_knowledge_retrieval。本机 .venv 的 Python 3.12 基础解释器路径失效，改用 Python 3.11 和现有 pytest 在隔离环境运行 tests/test_deployment.py，3 项通过。已在本地打包 6602513 后端，未执行全量回归、模型评测或生产切换。
+
+## 2026-12-21 华为云后端发布回执
+
+- 经用户授权，本机通过 SSH 部署 20261221T135703846005Z-6602513f9ef6，旧目录 20261102T140405474818Z-1cecbe777f41 保留。包 SHA-256 为 b90ca81460c63d3357f9b06c7d5090c332b4054ac298d9f089b67f6f13f34831。打包时仅状态文档有本地修改。在线安装因 PyPI 响应慢在停服前中止，改用服务器缓存的 56 个依赖包，按缓存索引核对摘要后离线安装。pip check 通过，858 个后端、脚本和预览文件与清单一致。
+- 切换前后 PostgreSQL 备份分别为 liftlab-20261221T140134112881Z-d2469454.tar.gz 和 liftlab-20261221T140138586619Z-44223a13.tar.gz。pg_restore 可完整解析两份归档，未实际恢复。Alembic upgrade head 成功，仍为 0003_knowledge_retrieval。
+- 运行进程目录指向新版本，验收时自动重启 0 次。私有 HTTPS 健康、Web 首页和主脚本均返回 200，匿名资料和训练日历均返回 401。Web 目录与上一版逐文件一致。API 和 PG 仅监听回环地址，Serve 仅 tailnet。备份、邮件、私教和记忆定时器均 active。
+- 未重建 Web 或 APK，未做登录业务全流程、真机、全量回归或模型评测，未激活知识库。未给 Cloud 开发环境增加生产权限，未配置自动发布。
+
+
+## 2026-12-21 手机手动发布通道
+
+GitHub OAuth 无 workflow 权限，经确认改用仓库所有者手动发布指定 GitHub Release。华为云 liftlab-release.timer 已启用，首次轮询成功。对 6602513 的无停机预检从 GitHub 下载并核验 877 个文件、离线依赖和私有 HTTPS，服务进程未重启。Linux 隔离测试 5 项通过，Windows 4 项通过、跳过 Linux 符号链接回滚测试。未创建公开 Release，未执行真实发布切换、生产回滚、业务全量回归、APK 构建或知识激活。操作说明见 DEPLOY_HUAWEI.md。

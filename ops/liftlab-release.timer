@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll GitHub for manual LiftLab releases
+
+[Timer]
+OnBootSec=90
+OnUnitInactiveSec=180
+RandomizedDelaySec=10
+Unit=liftlab-release.service
+
+[Install]
+WantedBy=timers.target

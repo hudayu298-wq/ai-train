@@ -1,5 +1,17 @@
 # 华为云后端部署（Ubuntu 24.04）
 
+## 手机手动发布后端
+
+1. 核对 [main 最新提交](https://github.com/hudayu298-wq/ai-train/commits/main/) 和测试结果，复制完整 SHA 的前 12 个小写字符。
+2. 仓库所有者打开 [新建 Release](https://github.com/hudayu298-wq/ai-train/releases/new)，目标选 main，新建标签。只预检用 `liftlab-check-<12位SHA>-<年月日时分>`，正式更新用 `liftlab-deploy-<12位SHA>-<年月日时分>`。例如 `liftlab-check-6602513f9ef6-202612212210` 只说明格式。末尾为 8 至 14 位数字，每次换新值。
+3. 标题完整复制标签。确认无误后发布。仓库公开，不写敏感信息，不附文件。草稿不触发，预发布标记也不会阻止 deploy。请勿通过编辑旧 Release 重试。
+4. 服务器约每 3 分钟检查最近 30 条公开 Release，要求发布未满 30 分钟、作者 ID 匹配、标题与标签相同、未在发布后编辑，且标签指向当前 main。多个请求以符合格式的最高 Release ID 为先。每个请求只尝试一次。GitHub 页面只表明请求已发布，服务器不回写 GitHub。
+5. 运维在服务器执行 `journalctl -u liftlab-release.service -n 40 --no-pager` 和 `readlink -f /opt/liftlab/current`。成功回执位于 `/var/lib/liftlab-release/<Release数字ID>`，空文件只表示已接收。网络失败或校验拒绝时检查日志，再用新标签重试。
+
+服务只出站读取 GitHub 公共 API 和源码，不保存 GitHub 写入凭据。服务端脚本按提交文件树逐个验证包内文件，核对受保护输入和离线依赖。check 不切换服务。deploy 备份后调用原安装器，保留 Web 并检查私有 HTTPS。失败时尝试恢复旧代码与定时器，不自动覆盖数据库。不会重建 APK 或激活知识。定期检查磁盘空间，剩余不足 3 GiB 会拒绝发布。
+
+服务器使用 `/usr/local/lib/liftlab-release/` 下的管理员审核副本、wheels 和 pins.json，不随仓库更新自行替换。修改安装器、Linux 部署文件、锁文件、Alembic 配置、迁移或备份脚本时先人工审核并走常规部署，随后按已验收 RELEASE.json 的 files 用 scripts/liftlab_release.py 中的 pinned 函数生成新基线。服务和定时器模板在 ops/。暂停新检查用 `systemctl disable --now liftlab-release.timer`，不打断已在运行的安装。恢复用 `systemctl enable --now liftlab-release.timer`。管理员可用 `python3 -I /usr/local/lib/liftlab-release/liftlab_release.py --check` 单独预检 main。
+
 ## 账号版本说明
 
 本项目已增加 PostgreSQL、多用户鉴权与微信 OAuth；当前账号版本的配置、安装前置条件和验收以 [登录配置](LOGIN_SETUP.md) 为准。下方 SQLite 路径与迁移内容保留供旧版本备份恢复参考，不代表账号版本仍使用 SQLite。
