@@ -87,6 +87,16 @@ void main() {
     expect(tracker.points, hasLength(2));
   });
 
+  test('timestamp reversal or rotation change ends the current track', () {
+    for (final sample in [(100, 90), (99, 90), (200, 270)]) {
+      final tracker = BarTracker()..reset(const Offset(.5, .5));
+      tracker.update(_Frame()..marker(50), 90, 100);
+      tracker.update(_Frame()..marker(50), sample.$2, sample.$1);
+      expect(tracker.lost, isTrue);
+      expect(tracker.points, hasLength(1));
+    }
+  });
+
   test('rejects flat patches and ambiguous matches', () {
     final tracker = BarTracker()..reset(const Offset(.5, .5));
     tracker.update(_Frame(), 90, 100);

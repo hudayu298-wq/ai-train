@@ -9,9 +9,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 try:
+    from .modules.training import load as training_load, reports
     from . import ai_planner, coaches
     from .services import privacy
 except ImportError:
+    from modules.training import load as training_load, reports
     import ai_planner
     import coaches
     from services import privacy
@@ -162,7 +164,7 @@ def target_comparison(workout):
         'plan_day': workout.get('plan_day'), 'sets': rows,
         'planned_sets': sum(d['sets'] for d in day['exercises']),
         'recorded_planned_sets': sum(r['target'] is not None and r['actual'] is not None for r in rows),
-        'note': ('目标取自开练时冻结的计划版本；' if workout.get('execution_id') else '目标取自确认保存时的计划版本；') + '按工作组顺序对照。记录组数不代表达标，热身组不占目标组；未记录不等于确认未训练。不同口径或注明器械编号时不比较重量。'}
+        'note': ('仅本次减量，按减量后的冻结目标对照，原计划不变；' if workout.get('session_reduced') else '目标取自开练时冻结的计划版本；' if workout.get('execution_id') else '目标取自确认保存时的计划版本；') + '按工作组顺序对照。记录组数不代表达标，热身组不占目标组；未记录不等于确认未训练。不同口径或注明器械编号时不比较重量。'}
 
 
 def period_stats(items):
@@ -206,7 +208,8 @@ def summarize(workout, prior):
             comparison = {'workout_id': previous_session['id'], 'day': previous_session['day'],
                 'volume_delta_kg': round(current['volume_kg'] - before['volume_kg'], 1),
                 'previous': before}
-        if current['pain']:
+        if current['pain'] or exercise.get('discomfort_area'):
+            current['pain'] = True
             advice = '本次记录有疼痛或不适。暂停引起不适的动作，不按本次表现加重；持续或明显不适时寻求专业评估。'
         elif current['max_rpe'] >= 9:
             advice = '本次主观用力较高。下次先确认恢复和动作控制，保留余力；先复核或减少重量/组数，不自动加重。'
@@ -217,12 +220,15 @@ def summarize(workout, prior):
             'comparison': comparison, 'next_step': advice})
     total_sets = sum(e['sets'] for e in items)
     total_reps = sum(e['reps'] for e in items)
-    return {'version': 'workout-rules-2', 'source': 'record_rules',
+    target = target_comparison(workout)
+    review = reports.session(workout, target)
+    return {'session_review': {**review, 'advice': reports.guidance(review)},
+        'version': 'workout-rules-3', 'source': 'record_rules',
         'summary': f"已记录{len(items)}个动作、{total_sets}组、{total_reps}次。",
         'total_sets': total_sets, 'total_reps': total_reps,
         'total_volume_kg': round(sum(e['volume_kg'] for e in items), 1),
-        'has_pain': any(e['pain'] for e in items), 'exercises': items,
-        'target_comparison': target_comparison(workout),
+        'has_pain': review['pain'], 'exercises': items,
+        'target_comparison': target,
         'note': '依据用户确认记录计算；总训练量只作同动作同口径参考，不代表动作质量、热量消耗、力量提升或新的RM。'}
 
 
@@ -301,12 +307,16 @@ def save_workout(db, request, require_weighted):
             raise HTTPException(409, '训练日期与开练快照不一致，历史补录请解除冻结后重新核对')
         if execution['plan_id'] != request.plan_id or execution['plan_day'] != request.plan_day:
             raise HTTPException(409, '关联训练日与开练快照不一致，请保留原关联或重新开练')
+        if execution.get('session_reduced') and request.completed_plan_day:
+            raise HTTPException(422, '本次减量训练保留实际表现，不能标记为原计划日达标')
         plan_snapshot = execution['plan_snapshot']
     for e in request.exercises:
         entry = require_weighted(e.exercise_id)
         exercises.append({**e.model_dump(), 'name': entry['name'], 'weight_basis': entry['weight_basis']})
     result = {**payload, 'input': payload, 'exercises': exercises, 'plan_snapshot': plan_snapshot,
         'created_at': datetime.now(timezone.utc).isoformat(), 'ai_review': None}
+    if execution and execution.get('session_reduced'):
+        result['session_reduced'] = True
     result['summary'] = summarize(result, history(db))
     write(db, 'workout', key, result)
     if execution is not None:
@@ -321,10 +331,16 @@ def save_workout(db, request, require_weighted):
     return {'id': key, **result}
 
 
-class StartExecution(StrictModel):
+class Preparation(StrictModel):
+    plan_id: str = Field(min_length=1, max_length=100)
+    plan_day: str = Field(min_length=1, max_length=80)
+    readiness: Literal['good', 'normal', 'poor'] = 'normal'
+    use_checkin: bool = False
+
+
+class StartExecution(Preparation):
+    reduction_revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     day: date = Field(default_factory=today)
-    plan_id: str = Field(min_length=1,max_length=100)
-    plan_day: str = Field(min_length=1,max_length=80)
     request_id: str = Field(min_length=8,max_length=80,pattern=r'^[a-zA-Z0-9_-]+$')
 
 
@@ -358,6 +374,11 @@ def delete_workout(db,key):
 def router(connection, require_weighted, context_provider):
     api = APIRouter(prefix='/api/workouts')
 
+    @api.post('/prepare')
+    def prepare(body: Preparation):
+        with connection() as db:
+            return training_load.prepare(db, today(), body.plan_id, body.plan_day, body.readiness, body.use_checkin)
+
     @api.post('/start')
     def start(body: StartExecution):
         if body.day != today():
@@ -369,19 +390,37 @@ def router(connection, require_weighted, context_provider):
             if existing:
                 if existing['plan_id'] != body.plan_id or existing['plan_day'] != body.plan_day:
                     raise HTTPException(409, '开练编号已被其他计划使用')
+                if bool(existing.get('session_reduced')) != bool(body.reduction_revision):
+                    raise HTTPException(409, '该开练编号已冻结其他方案，请重新核对')
                 return {'id': key, **existing}
             plan = db.read('plan', body.plan_id)
             if not plan or body.plan_day not in {day['name'] for day in plan['days']}:
                 raise HTTPException(422, '计划或训练日不存在')
             value = {'plan_id': body.plan_id, 'plan_day': body.plan_day,
                 'plan_snapshot': {'id': body.plan_id, **{k: plan[k] for k in ('name','version','cycle_id','cycle_week','cycle_weeks','week_attempt','days','source') if k in plan}}, 'started_at': datetime.now(timezone.utc).isoformat()}
+            if body.reduction_revision:
+                report = training_load.prepare(db, today(), body.plan_id, body.plan_day,
+                                               body.readiness, body.use_checkin)
+                if not report['can_reduce'] or report['revision'] != body.reduction_revision:
+                    raise HTTPException(409, '训练目标或自查依据已变化，请重新查看本次方案')
+                value['plan_snapshot']['days'] = [
+                    training_load.lighter_day(d) if d['name'] == body.plan_day else d for d in plan['days']]
+                value['session_reduced'] = True
             db.write('workout_execution', key, value)
             return {'id': key, **value}
 
     @api.get('')
     def list_workouts():
         with connection() as db:
-            return {'items': history(db), 'training_memory': memory(db)}
+            # The badge belongs only to this owner-facing view. Never put a
+            # proposed adjustment in the confirmed history or coach memory.
+            items = history(db)
+            pending = {e['workout_id'] for e in db.records('plan_change')
+                       if e.get('status') == 'pending' and e.get('workout_id')}
+            for item in items:
+                if item['id'] in pending and item['day'] == today().isoformat():
+                    item['pending_progression'] = True
+            return {'items': items, 'training_memory': memory(db)}
 
     @api.post('')
     def complete(request: Workout):

@@ -11,9 +11,11 @@ class ReminderPage extends StatefulWidget {
     required this.service,
     required this.sync,
     this.readSaved,
+    this.calendar,
     this.onChooseCoach,
   });
   final CoachReminders service;
+  final Future<Map> Function()? calendar;
   final Future<void> Function(ReminderSettings) sync;
   final Future<ReminderSettings> Function()? readSaved;
   final VoidCallback? onChooseCoach;
@@ -78,6 +80,53 @@ class _ReminderPageState extends State<ReminderPage> {
           '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}',
         ),
       );
+    }
+  }
+
+  Future<void> importCalendar() async {
+    setState(() => busy = true);
+    try {
+      final view = await widget.calendar!();
+      if (!mounted) return;
+      final dates = (view['days'] as List? ?? const [])
+          .map((row) => row['day'])
+          .whereType<String>()
+          .map((d) => DateTime.parse(d).weekday)
+          .toSet()
+          .toList()..sort();
+      if (dates.isEmpty || view['closed'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前没有可导入的训练日期。')),
+        );
+        return;
+      }
+      final selected = dates.map((d) => weekdayLabels[d - 1]).join('、');
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('导入每周提醒草稿？'),
+          content: Text('每周重复：$selected。仅导入已排期的星期，包含本轮调期。将替换当前草稿中的训练日，保留提醒时间和用餐设置。保存后每周重复。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('导入草稿')),
+          ],
+        ),
+      );
+      if (accepted == true && mounted) {
+        setState(() {
+          draft.trainingDays = dates;
+          draft.trainingEnabled = true;
+          message = '已导入训练日，请核对时间并保存。';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法读取训练日历，已保留原提醒设置。')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -192,6 +241,12 @@ class _ReminderPageState extends State<ReminderPage> {
           const Text('所有时间均为北京时间（Asia/Shanghai）。'),
         ]),
         card('训练提醒', [
+          if (widget.calendar != null)
+            OutlinedButton.icon(
+              onPressed: loaded && !busy ? importCalendar : null,
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: const Text('从训练日历导入星期'),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('按训练日提醒'),

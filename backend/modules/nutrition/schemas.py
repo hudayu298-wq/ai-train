@@ -55,3 +55,10 @@ class MixedMeal(BaseModel):
 class NutritionDiary(BaseModel):
     status: Literal['unknown', 'partial', 'complete']
     notes: str = Field(default='', max_length=500)
+
+
+class MealPreview(BaseModel):
+    """Read-only preview. The server resolves every food and nutrient."""
+    model_config = {'extra': 'forbid'}
+    day: date
+    items: list[MealIngredient] = Field(min_length=1, max_length=20)

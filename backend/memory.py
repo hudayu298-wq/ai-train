@@ -12,9 +12,11 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 try:
+    from .modules.training import performance
     from . import database, workouts
     from .services import privacy
 except ImportError:
+    from modules.training import performance
     import database
     import workouts
     from services import privacy
@@ -190,11 +192,16 @@ def domain_range(query, day):
         return end - timedelta(days=6), end
     if '本周' in query or '这周' in query:
         return day - timedelta(days=day.weekday()), day
+    if re.search(r'(?<!当)前天', query):
+        target = day - timedelta(days=3 if '大前天' in query else 2)
+        return target, target
     if '昨天' in query:
         return day - timedelta(days=1), day - timedelta(days=1)
-    match = re.search(r'(?:近|过去)\s*(\d{1,3})\s*天', query)
-    if match and int(match[1]) > 0:
-        return day - timedelta(days=int(match[1]) - 1), day
+    match = re.search(r'(?:近|过去)\s*(\d{1,3}|[一二两三四五六七八九十])\s*(天|周)', query)
+    if match and match[1].strip('0'):
+        units = int(match[1]) if match[1].isdigit() else '〇一二三四五六七八九十'.index(match[1].replace('两', '二'))
+        days = units * (7 if match[2] == '周' else 1)
+        return day - timedelta(days=days - 1), day
     if '今天' in query or '今日' in query:
         return day, day
     return None, None
@@ -243,17 +250,39 @@ def nutrition(db, day, start, end, include_empty, period='range'):
                    sources=(source('meal', row['id']) for row in matched))
 
 
-def exercise_values(workout, exercise_id):
+# Short movement names select matching records, never a presumed equipment variant.
+_MODIFIER = re.compile(r'平板|上斜|下斜|高杠|低杠|坐姿|站姿|单臂|俯身|罗马尼亚|传统|高脚杯|史密斯机?|杠铃|哑铃|器械|绳索|壶铃|自重')
+
+
+_MOVEMENT = re.compile(
+    rf'(?P<modifiers>(?:{_MODIFIER.pattern})*)'
+    r'(?P<movement>卧推|深蹲|硬拉|划船|肩推|推举|下拉|引体向上|弯举|推胸|臀推|腿举|面拉|侧平举|腿屈伸|提踵)'
+)
+
+
+def movement_terms(query):
+    return list(dict.fromkeys((m['movement'], *_MODIFIER.findall(m['modifiers']))
+                              for m in _MOVEMENT.finditer(query)))
+
+
+def matches_movement(name, terms):
+    return any(all(part in name for part in term) for term in terms)
+
+
+def exercise_values(workout, exercise_id, movements=()):
     return [{
         'exercise_id': exercise['exercise_id'], 'name': exercise['name'],
         'weight_basis': exercise.get('weight_basis', ''), 'load_basis': exercise.get('load_basis', 'catalog'),
         'equipment_id': exercise.get('equipment_id', ''),
-        'sets': [{key: value for key, value in group.items() if key in ('weight_kg', 'reps', 'rpe', 'pain')}
+        'has_discomfort': bool(exercise.get('discomfort_area')),
+        'sets': [{key: value for key, value in group.items() if key in ('weight_kg', 'reps', 'rpe', 'pain', 'set_type', 'assisted')}
                  for group in exercise['sets']],
-    } for exercise in workout['exercises'] if not exercise_id or exercise['exercise_id'] == exercise_id]
+    } for exercise in workout['exercises']
+      if (not exercise_id or exercise['exercise_id'] == exercise_id)
+      and (not movements or matches_movement(exercise['name'], movements))]
 
 
-def training(db, day, start, end, exercise_id, record_id=None, ignored_ids=(), period='range'):
+def training(db, day, start, end, exercise_id, record_id=None, ignored_ids=(), period='range', movements=()):
     all_workouts = [row for row in workouts.history(db) if row['day'] <= day.isoformat() and row['id'] not in ignored_ids]
     if start:
         selected = [row for row in all_workouts if start.isoformat() <= row['day'] <= end.isoformat()]
@@ -261,9 +290,23 @@ def training(db, day, start, end, exercise_id, record_id=None, ignored_ids=(), p
         selected = all_workouts
     if record_id:
         selected = [row for row in selected if row['id'] == record_id]
-    selected = [(row, exercise_values(row, exercise_id)) for row in selected]
+    selected = [(row, exercise_values(row, exercise_id, movements)) for row in selected]
     selected = [(row, exercises) for row, exercises in selected if exercises]
-    for row, exercises in selected[:20]:
+    sample = selected[:20]
+    if len(movements) > 1:
+        # Preserve one recent session for each movement even if one dominates the last 20.
+        indices = set()
+        for term in movements[:6]:
+            for index, (_, exercises) in enumerate(selected):
+                if any(matches_movement(e['name'], [term]) for e in exercises):
+                    indices.add(index)
+                    break
+        for index in range(min(20, len(selected))):
+            if len(indices) >= 20:
+                break
+            indices.add(index)
+        sample = [selected[index] for index in sorted(indices)]
+    for row, exercises in sample:
         kind = 'training' if row['source'] == 'legacy' else 'workout'
         recent = row == all_workouts[0] and (day - date.fromisoformat(row['day'])).days < 28
         yield item(f"session-{kind}-{row['id']}", 'short' if recent else 'long',
@@ -410,7 +453,9 @@ def select_items(db, profile, labels, *, query='', domain=None, layer=None, star
                                  (domain == 'nutrition' or any(word in query for word in KINDS['nutrition'].split()))),
                                  period=period))
     if 'training' in domains:
-        sources.append(training(db, day, start, end, exercise_id, ignored_ids=hidden_workouts(blocked), period=period))
+        movements = movement_terms(query) if purpose == 'chat' and not exercise_id else ()
+        sources.append(training(db, day, start, end, exercise_id, ignored_ids=hidden_workouts(blocked),
+                                period=period, movements=movements))
     if 'dialogue' in domains:
         sources.append(dialogue(db, blocked, query, start, end))
     for group in sources:
@@ -483,26 +528,120 @@ def chat_recall(rows, ordered, query):
     candidates.sort(key=lambda r: r.get('valid_from') or '', reverse=True)
     if not candidates:
         return ordered
-    status, keys, _ = related_memories(query[:320], candidates[:12], {}, min_score=0.60)
+    if len(candidates) > 12:
+        # Protect strong lexical matches and longer horizons from a burst of recent sessions.
+        pool = {r['id']: r for r in candidates}
+        priority = [r for r in ordered if r['id'] in pool][:4]
+        for kind in ('version', 'trend', 'session'):
+            priority.extend([r for r in candidates if r.get('type') == kind][:2])
+        candidates = list({r['id']: r for r in priority + candidates}.values())[:12]
+    status, keys, _ = related_memories(query[:320], candidates, {}, min_score=0.60)
     if status != 'local' or not keys:
         return ordered
-    by_key = {digest(r): r for r in candidates[:12]}
+    by_key = {digest(r): r for r in candidates}
     selected = [by_key[k] for k in keys[:2] if k in by_key]
     # Keep the two strongest exact matches ahead of semantic suggestions.
     return ordered[:2] + [r for r in selected if r not in ordered[:2]] + [
         r for r in ordered[2:] if r not in selected]
 
 
+def training_reference(rows, exercise_id, day):
+    """Compute a read-only reference from up to four visible visits before ranking."""
+    sessions = rows[:2]
+    if not sessions:
+        return None
+    visits = []
+    bases = []
+    for row in sessions:
+        exercise = row['value']['exercises'][0]
+        if exercise['exercise_id'] != exercise_id:
+            return None
+        bases.append(tuple(exercise.get(key) for key in ('weight_basis', 'load_basis', 'equipment_id')))
+        sets = exercise['sets']
+        working = [s for s in sets if s.get('set_type', 'working') == 'working' and not s.get('assisted')]
+        visits.append({
+            'day': row['valid_from'], 'unassisted_sets': len(working),
+            'load_basis': exercise['load_basis'], 'weight_basis': exercise['weight_basis'],
+            'reps': sum(s['reps'] for s in working),
+            'max_rpe': max((s['rpe'] for s in working), default=None),
+            'pain': bool(exercise.get('has_discomfort')) or any(s['pain'] for s in sets), 'readiness': row['value'].get('readiness'),
+            'weights_kg': sorted({s['weight_kg'] for s in working}),
+        })
+    latest = visits[0]
+    comparable = (len(visits) == 2 and bases[0] == bases[1] and latest['unassisted_sets'] > 0
+                  and latest['unassisted_sets'] == visits[1]['unassisted_sets']
+                  and len(latest['weights_kg']) == 1 and latest['weights_kg'] == visits[1]['weights_kg'])
+    if any(v['pain'] for v in visits):
+        hint = '记录中有不适，先确认目前症状，暂停引发不适的动作，不建议加重。'
+    elif (day - date.fromisoformat(latest['day'])).days >= 28:
+        hint = '记录距今较久，先确认近期训练与恢复，不直接沿用旧负重。'
+    elif latest['readiness'] == 'poor' or (latest['max_rpe'] or 0) >= 9:
+        hint = '先确认疲劳和恢复，优先留出余力，不建议加重。'
+    elif not comparable:
+        hint = '缺少两次同口径、同重量和同组数的独立工作组记录，先核对动作、器械与实际完成情况。'
+    elif latest['reps'] < visits[1]['reps']:
+        hint = '同负重完成次数减少，先核对休息与恢复，暂不加重。'
+    else:
+        hint = '优先保持动作质量与余力，结合当前计划核对次数目标，不据此推算新 RM。'
+    value = {'exercise_id': exercise_id, 'name': sessions[0]['value']['exercises'][0]['name'],
+             'visits': visits,
+             'same_protocol': comparable, 'equipment_identified': all(b[2] for b in bases),
+             'coaching_hint': hint}
+    if comparable:
+        value['reps_change'] = latest['reps'] - visits[1]['reps']
+    # Use only the already authorized, date-filtered session rows. Keep every
+    # supporting source inside the four-source chat citation limit.
+    evidence = list(sessions)
+    if len(sessions) == 2 and bases[0] == bases[1]:
+        for row in rows[2:4]:
+            ex = row['value']['exercises'][0]
+            if ex['exercise_id'] != exercise_id or tuple(ex.get(k) for k in ('weight_basis','load_basis','equipment_id')) != bases[0]:
+                break
+            evidence.append(row)
+        if len(evidence) >= 3:
+            observed = [performance.observation(r['valid_from'], r['value']['exercises'][0],
+                                                r['value'].get('readiness')) for r in evidence]
+            value['performance'] = performance.compare(observed, day)
+            if value['performance']['state'] == 'discomfort':
+                value['coaching_hint'] = value['performance']['hint']
+    return item('reference-' + exercise_id, 'short', 'training', 'reference',
+                '已确认训练对照与建议（非计划变更）', value,
+                start=evidence[-1]['valid_from'], end=latest['day'],
+                sources=[ref for row in evidence for ref in row['sources']])
+
+
+def order_context(rows, query, exercise_id, movements, purpose, day):
+    ordered = ranked(rows, query, context=True, exercise_id=exercise_id, purpose=purpose)
+    if purpose == 'chat' and (movements or any(word in query for word in (
+            '训练', '动作', '上次', '计划', '练过', '练了', '重量', '加重', '进阶'))):
+        ordered = chat_recall(rows, ordered, query)
+    if purpose == 'chat' and (exercise_id or movements):
+        sessions = [r for r in rows if r['domain'] == 'training' and r['type'] == 'session']
+        if sessions and any(word in query for word in ('上次', '上回', '最近一次', '最后一次', '对比', '比较')):
+            priority = []
+            for term in movements[:6]:
+                match = next((r for r in sessions if any(matches_movement(e['name'], [term])
+                              for e in r['value']['exercises'])), None)
+                if match and match not in priority:
+                    priority.append(match)
+            priority = priority or sessions[:1]
+            ordered = priority + [r for r in ordered if r not in priority]
+        if exercise_id and any(word in query for word in ('下次', '加重', '进步', '退步', '表现', '对比', '比较', '进阶', '怎么练', '停滞', '瓶颈', '持平', '趋势', '周期')):
+            reference = training_reference(sessions, exercise_id, day or today())
+            if reference:
+                ordered = [reference, *ordered]
+    return ordered
+
+
 def context(db, profile, labels, query, related, *, purpose='chat', day=None, allowed_domains=None):
-    exercise_id = related[0]['id'] if len(related) == 1 else None
+    movements = movement_terms(query) if purpose == 'chat' else ()
+    exercise_id = related[0]['id'] if len(related) == 1 and len(movements) <= 1 else None
     rows = select_items(db, profile, labels, query=query, exercise_id=exercise_id, day=day, purpose=purpose, allowed_domains=allowed_domains)
     current_turns = {row['id'] for row in recent_window(db, exclusions(db), access=current_access(db))} if purpose == 'chat' else set()
     result, used = [], 0
     summarized_turns = set()
     rows = list(rows)
-    ordered = ranked(rows, query, context=True, exercise_id=exercise_id, purpose=purpose)
-    if purpose == 'chat' and any(word in query for word in ('训练', '动作', '上次', '计划', '练过', '练了', '重量')):
-        ordered = chat_recall(rows, ordered, query)
+    ordered = order_context(rows, query, exercise_id, movements, purpose, day)
     for row in distinct_memories(ordered):
         if row['domain'] == 'profile' and row['status'] == 'current':
             continue  # Already supplied in known_profile.
@@ -648,6 +787,29 @@ def detail_row(db, row):
 _semantic_slot = BoundedSemaphore(1)
 
 
+def memory_passage(row):
+    """Local retrieval text only. Return the original authorized row, never this projection."""
+    value = row['value']
+    if row['domain'] == 'training' and row['type'] in ('session', 'trend'):
+        exercises = value.get('exercises', [])
+        names = '、'.join(e['name'] for e in exercises)
+        facts = []
+        for exercise in exercises:
+            sets = exercise['sets']
+            if isinstance(sets, list):
+                loads = '、'.join(f"{s['weight_kg']}公斤×{s['reps']}次 RPE{s['rpe']}" for s in sets[:3])
+                discomfort = '有不适' if any(s['pain'] for s in sets) else ''
+                facts.append(f"{exercise['name']} {len(sets)}组 {loads} {discomfort}")
+            else:
+                facts.append(f"{exercise['name']} {sets}组 共{exercise['reps']}次 不适{exercise['pain_sessions']}次")
+        return f"{names} {row['title']} {row['valid_from']} " + '；'.join(facts)
+    if row['domain'] == 'plan' and row['type'] == 'version':
+        days = [d['name'] + ' ' + '、'.join(e.get('name') or e['exercise_id'] for e in d['exercises'])
+                for d in value['days']]
+        return f"{row['title']} {value.get('name', '')} " + '；'.join(days)
+    return row['title'] + ' ' + json.dumps(value, ensure_ascii=False)
+
+
 def related_memories(query, candidates, saved, *, min_score=0.0):
     """Only locally encoded passages may be reused. Never cache a query vector."""
     if not candidates:
@@ -661,10 +823,9 @@ def related_memories(query, candidates, saved, *, min_score=0.0):
             from services import retrieval_inference as neural
         if not neural.assets_present('embedding'):
             return 'unavailable', [], {}
-        texts = [row['title'] + ' ' + json.dumps(row['value'], ensure_ascii=False)[:320]
-                 for row in candidates]
+        texts = [memory_passage(row)[:320] for row in candidates]
         vector = neural.embed([query], query=True)[0]
-        model = neural.model_hash()
+        model = digest(neural.model_hash(), 'memory-passage-v2')
         keys = [digest(row) for row in candidates]
         cached = saved.get('vectors', {}) if saved.get('model') == model else {}
         missing = [i for i, key in enumerate(keys) if key not in cached]

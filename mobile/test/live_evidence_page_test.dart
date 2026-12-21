@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liftlab/live/live_session.dart';
+import 'package:liftlab/live/coaching_engine.dart';
 
 void main() {
   testWidgets(
@@ -25,6 +26,7 @@ void main() {
         MaterialApp(
           home: LiveSession(
             exerciseId: 'squat',
+            history: const LiveHistory('2026-12-12', 3, 15, false, true),
             onFinish: (_, _, _) async {
               writes++;
               return true;
@@ -32,6 +34,16 @@ void main() {
           ),
         ),
       );
+      final personal = find.widgetWithText(SwitchListTile, '参考近期同动作记录');
+      await tester.ensureVisible(personal);
+      expect(tester.widget<SwitchListTile>(personal).value, false);
+      expect(find.textContaining('2026-12-12'), findsNothing);
+      await tester.tap(personal);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2026-12-12'), findsOneWidget);
+      await tester.tap(personal);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2026-12-12'), findsNothing);
       final consent = find.widgetWithText(SwitchListTile, '仅在本页缓存关键点，供本人回放');
       await tester.ensureVisible(consent);
       expect(tester.widget<SwitchListTile>(consent).value, false);

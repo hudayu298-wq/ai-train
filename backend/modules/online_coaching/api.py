@@ -37,6 +37,11 @@ class Review(Input):
     request_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
 
 
+class ReviewFeedback(Input):
+    choice: Literal['consider', 'question', 'decline']
+    version: int = Field(ge=0, strict=True)
+
+
 class TextAttachment(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str = Field(pattern=r'^[^/\\:\x00-\x1f]{1,90}\.(txt|csv|md)$')
@@ -245,7 +250,11 @@ def router(connection, data):
                             valid = (active and p['revision'] == revision
                                      and p['grant_revision'] == v['grant_revision']
                                      and not p.get('privacy_invalidated'))
-                            reviews.append({'id': item['id'], 'text': p['text'] if valid else '来源或服务授权已变化，建议已失效', 'valid': valid, 'created_at': p['created_at']})
+                            reviews.append({
+                                'id': item['id'], 'valid': valid, 'created_at': p['created_at'],
+                                'text': p['text'] if valid else '来源或服务授权已变化，建议已失效',
+                                'feedback': p.get('feedback') if valid else None,
+                            })
                     student_name = db.conn.execute(select(d.users.c.display_name).where(d.users.c.id == r['user_id'])).scalar()
                     unread = 0
                     if active:
@@ -285,7 +294,7 @@ def router(connection, data):
                     if r['payload']['order_id'] == key:
                         db.conn.execute(d.records_table.update().where(d.records_table.c.user_id == uid,
                             d.records_table.c.kind == 'coaching_review', d.records_table.c.id == r['id']).values(
-                            payload={**r['payload'], 'text': '', 'privacy_invalidated': True}))
+                            payload={**r['payload'], 'text': '', 'feedback': None, 'privacy_invalidated': True}))
             return v
 
     @api.get('/orders/{key}/messages')
@@ -447,6 +456,32 @@ def router(connection, data):
                        'grant_revision': v['grant_revision'], 'created_at': d.now().isoformat(), 'author_id': d.owner()}
             db.conn.execute(d.records_table.insert().values(user_id=uid, kind='coaching_review', id=key_review, payload=payload))
             return {'id': key_review, **payload}
+
+    @api.put('/orders/{key}/reviews/{review_id}/feedback')
+    def feedback(key: str, review_id: str, body: ReviewFeedback, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        with connection() as db:
+            uid, order = relation(db, key)
+            require_active(db, uid, order)
+            if uid != d.owner():
+                raise HTTPException(403, '仅学员可回应建议')
+            item = read(db, uid, 'coaching_review', review_id)
+            if not item or item['order_id'] != key or item['author_id'] != order['coach_id']:
+                raise HTTPException(404, '建议不存在')
+            if (item.get('privacy_invalidated') or item['grant_revision'] != order['grant_revision']
+                    or item['revision'] != source_revision(db, uid, order)):
+                raise HTTPException(409, '建议已失效，请重新核对资料')
+            prior = item.get('feedback') or {}
+            version = prior.get('version', 0)
+            if body.version == version - 1 and prior.get('choice') == body.choice:
+                return prior
+            if version != body.version:
+                raise HTTPException(409, '反馈已在其他设备更新，请刷新')
+            if prior.get('choice') == body.choice:
+                return prior
+            result = {'choice': body.choice, 'version': version + 1, 'updated_at': d.now().isoformat()}
+            db.write('coaching_review', review_id, {**item, 'feedback': result})
+            return result
 
     @api.get('/orders/{key}/videos/{media_id}')
     def video(key: str, media_id: str, preview: bool = False, revision: str | None = None,

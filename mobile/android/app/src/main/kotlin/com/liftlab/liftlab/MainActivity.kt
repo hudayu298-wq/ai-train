@@ -41,16 +41,18 @@ class MainActivity : FlutterActivity() {
                         if (Build.VERSION.SDK_INT < 34 || checkSelfPermission(backgroundPermission) != PackageManager.PERMISSION_GRANTED) {
                             result.error("permission_denied", null, null)
                         } else {
-                            HealthConnectReader.read(this, call.arguments<List<String>>().orEmpty().toSet()) { rows, error ->
+                            HealthConnectReader.read(this, call.arguments<List<String>>().orEmpty().intersect(HealthConnectReader.recoveryMetrics)) { rows, error ->
                                 if (error == null) result.success(rows) else result.error(error, null, null)
                             }
                         }
                     }
                     "available" -> result.success(Build.VERSION.SDK_INT >= 34 && HealthConnectReader.available(this))
                     "read" -> requestHealthRecords(result)
+                    "readWeight" -> requestHealthRecords(result, weightOnly = true)
                     "canRead" -> {
                         val metrics = call.arguments<List<String>>().orEmpty()
                         val permissions = mapOf(
+                            "weight_kg" to "android.permission.health.READ_WEIGHT",
                             "sleep_hours" to "android.permission.health.READ_SLEEP",
                             "resting_hr_bpm" to "android.permission.health.READ_RESTING_HEART_RATE",
                             "hrv_rmssd_ms" to "android.permission.health.READ_HEART_RATE_VARIABILITY",
@@ -66,7 +68,9 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun requestHealthRecords(result: MethodChannel.Result) {
+    private var requestedMetrics = emptySet<String>()
+
+    private fun requestHealthRecords(result: MethodChannel.Result, weightOnly: Boolean = false) {
         if (Build.VERSION.SDK_INT < 34 || !HealthConnectReader.available(this)) {
             result.error("unavailable", "此设备没有可用的 Health Connect", null)
             return
@@ -76,7 +80,9 @@ class MainActivity : FlutterActivity() {
             return
         }
         pending = result
-        val missing = HealthConnectReader.permissions.filter {
+        requestedMetrics = if (weightOnly) setOf("weight_kg") else HealthConnectReader.recoveryMetrics
+        val permissions = if (weightOnly) listOf(HealthConnectReader.weightPermission) else HealthConnectReader.recoveryPermissions
+        val missing = permissions.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) {
@@ -107,7 +113,7 @@ class MainActivity : FlutterActivity() {
 
     private fun readHealthRecords() {
         if (Build.VERSION.SDK_INT < 34 || pending == null) return
-        HealthConnectReader.read(this) { records, error ->
+        HealthConnectReader.read(this, requestedMetrics) { records, error ->
             val result = pending
             pending = null
             if (error != null) result?.error(error, null, null)

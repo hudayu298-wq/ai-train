@@ -239,7 +239,7 @@ def install_middleware(app, path):
                     raise HTTPException(403, '仅管理员可维护系统资料库')
                 if request.method == 'POST' and (url in ('/api/plans/generate', '/api/plans/generate/filtered',
                                                         '/api/movement/analyze', '/api/coach/messages', '/api/agent/runs')
-                        or url.endswith(('/review', '/progression', '/evaluate', '/optimize', '/resume', '/analyze'))):
+                        or url.endswith(('/review', '/progression', '/progression/preview', '/evaluate', '/optimize', '/resume', '/analyze'))):
                     await run_in_threadpool(rate_limit, path, 'ai:' + user['id'], 6, 60)
                     await run_in_threadpool(rate_limit, path, 'ai-day:' + user['id'], 100, 86400)
                     def acquire():

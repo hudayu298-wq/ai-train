@@ -16,9 +16,21 @@ Set-Location D:\ai-train
 
 工具使用项目内 EDB PostgreSQL **16.15-5** Windows x64 二进制，不安装系统服务。来源为 [PostgreSQL Windows 下载页](https://www.postgresql.org/download/windows/) 链接的 [EDB 二进制](https://productsdl.enterprisedb.com/download-postgresql-binaries)；固定下载包 SHA256 `43bb45f173a6f08cf1d29a97a6d8deb119e8e8093a24c00d2d1001a0ccaa8281`。校验后仅解压 bin/lib/share，禁止 ZIP 路径越界。
 
+## Linux 云端验收
+
+使用受信任的 PostgreSQL 16 工具目录（同一小版本的 postgres、initdb、pg_ctl、pg_dump、pg_restore），无需系统服务。以非 root 账号执行。Linux 上必须显式提供本地二进制目录；不提供数据库连接串。
+
+```bash
+.tools/codex-cloud/venv/bin/python scripts/run_postgres_acceptance.py --pg-bin /usr/lib/postgresql/16/bin --tests concurrency
+```
+
+路径按实际安装位置替换。concurrency 模式同时执行迁移、权限、备份恢复、锁检查和四项并发用例（微信账号合并、刷新令牌竞争、同意进阶重复提交及同意与拒绝竞争）。四项都需运行通过。只有 all 模式覆盖 PostgreSQL 全部用例。
+
+Linux 运行目录权限为 0700，停用 Unix 套接字，监听随机本机回环端口。验收报告位于 `.tools/postgres-acceptance/<随机ID>/report.json`。关闭时允许检查点落盘，最多等待 100 秒，未确认停机则整次验收失败。不得上传整个集群目录。
+
 ## 隔离与覆盖
 
-每次产生随机物理集群、随机非5432端口与数据库/角色。只监听 `127.0.0.1`，SCRAM认证。随机密码只用于子进程环境或内存，初始化密码文件随后删除。脚本不接收现有数据库URL，不加载真实 `.env`；测试使用独立数据目录与唯一 Redis DB15命名空间，结束只删除本次命名空间。正常和失败路径均尝试停止该集群，报告必须确认 `cluster_stopped=true`。
+每次产生随机物理集群、随机非5432端口与数据库/角色。只监听 `127.0.0.1`，SCRAM认证。随机密码只用于子进程环境或内存，初始化密码文件随后删除。脚本不接收现有数据库URL，不加载真实 `.env`；测试使用独立数据目录，禁用真实 Redis；缓存行为单测使用替身。正常和失败路径均尝试停止该集群，报告必须确认 `cluster_stopped=true`。
 
 1. 用独立 schema owner 迁移到0001，写入合成旧账号/画像，再升级0003；旧行哈希保留，新增健康、研究及知识表，重复升级无变化。
 2. 应用角色 `NOSUPERUSER/NOCREATEDB/NOCREATEROLE/NOREPLICATION`，只有业务表DML、schema USAGE和sequence权限；迁移表只读。实测不能建表、改表、读密码目录或修改迁移版本。

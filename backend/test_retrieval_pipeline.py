@@ -100,3 +100,12 @@ def test_fallback_is_explicit_and_database_failure_is_not_swallowed(public_index
     monkeypatch.setattr(retrieval,'dense_scores',db_failure)
     with module.connection() as db, pytest.raises(OperationalError):
         kb.retrieve(db,'比目鱼肌',mode='hybrid_rerank')
+
+
+def test_entity_mentions_respect_variant_boundaries_and_multiple_questions():
+    items = [{'name': '卧推'}, {'name': '平板杠铃卧推', 'aliases': ['Bench Press']},
+             {'name': 'RM'}, {'name': '卧推'}]
+    assert retrieval.mentions('上次平板杠铃卧推', items) == items[1:2]
+    assert retrieval.mentions('WARM up 后 bench PRESS与RM', items) == items[1:3]
+    assert retrieval.mentions('平板杠铃卧推和卧推', items) == [items[1], items[0], items[3]]
+    assert retrieval.mentions('warm', items) == []

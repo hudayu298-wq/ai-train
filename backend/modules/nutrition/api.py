@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Response
 
 from . import guidance, meal_photo
-from .schemas import Meal, MixedMeal, NutritionDiary, Recipe, PackageLabel
+from .schemas import Meal, MixedMeal, NutritionDiary, Recipe, PackageLabel, MealPreview
 
 
 def router(service):
@@ -32,6 +32,11 @@ def router(service):
     @api.post('/api/meals/batch')
     def add_mixed_meal(meal: MixedMeal):
         return service.add_mixed_meal(meal)
+
+    @api.post('/api/nutrition/preview')
+    def preview(body: MealPreview, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        return service.preview(body)
 
     @api.get('/api/meals')
     def get_meals():

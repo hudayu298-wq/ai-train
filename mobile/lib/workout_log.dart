@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'profile_setup.dart';
+import 'progression_panel.dart';
 import 'set_runner.dart';
+import 'training_load.dart';
 
 import 'package:flutter/foundation.dart';
 
 import 'auth/session.dart';
+import 'offline_training.dart';
 import 'api_failure.dart';
 import 'request_id.dart';
 
@@ -29,10 +32,13 @@ class WorkoutReview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final summary = record['summary'] as Map?;
+    final review = summary?['session_review'];
     final ai = record['ai_review'] as Map?;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (record['session_reduced'] == true)
+          const InfoStrip('本次按临时减量目标完成记录，原计划与周期不变。'),
         if (summary != null) ...[
           Text(
             summary['summary'],
@@ -40,6 +46,11 @@ class WorkoutReview extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text('基础复盘 · 按确认记录计算'),
+          if (review != null) ...[
+            Text("独立工作组 ${review['sets']} 组 · ${review['reps']} 次 · 辅助工作组 ${review['assisted']} 组"),
+            Text("高用力工作组 ${review['high_effort']} 组（含辅助，RPE ≥ 9）"),
+            InfoStrip(review['advice']),
+          ],
           for (final e in summary['exercises'])
             Padding(
               padding: const EdgeInsets.only(top: 12),
@@ -245,6 +256,7 @@ class WorkoutLogPage extends StatefulWidget {
     this.liveDurationMinutes,
     this.liveCaptureId,
     this.initialExerciseId,
+    this.initialPlanDay,
     this.currentPlan,
   });
   final WorkoutRequest request;
@@ -256,6 +268,7 @@ class WorkoutLogPage extends StatefulWidget {
   final int? liveDurationMinutes;
   final String? liveCaptureId;
   final String? initialExerciseId;
+  final String? initialPlanDay;
   final Map<String, dynamic>? currentPlan;
   @override
   State<WorkoutLogPage> createState() => _WorkoutLogPageState();
@@ -266,6 +279,16 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
   final draftKey = authSession.workoutKey;
   final generation = authSession.sessionGeneration;
   final queued = <Map<String, dynamic>>[];
+  final conflicts = <String>{};
+  int? offlineDayIndex;
+  Map? get offlineDay {
+    final days = session.offlineTraining?['days'] as List?;
+    final i = offlineDayIndex;
+    return days != null && i != null && i >= 0 && i < days.length
+        ? days[i] as Map
+        : null;
+  }
+
   Map<String, dynamic>? template;
   bool get offline => session.user == null && session.offlineExercises != null;
   bool rejected = false, unreadable = false;
@@ -287,7 +310,11 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
   String? queueOnly(List<Map<String, dynamic>> list) =>
       list.isEmpty && template == null
       ? null
-      : jsonEncode({'queue': list, if (template != null) 'template': template});
+      : jsonEncode({
+          'queue': list,
+          if (conflicts.isNotEmpty) 'conflicts': conflicts.toList(),
+          if (template != null) 'template': template,
+        });
   final duration = TextEditingController(), notes = TextEditingController();
   final entries = <_ExerciseDraft>[];
   late String day;
@@ -328,6 +355,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       if (!mounted || !current) return;
       final d = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map;
       template = d['template'] as Map<String, dynamic>?;
+      conflicts.addAll((d['conflicts'] as List? ?? []).cast<String>());
       queued.addAll((d['queue'] as List? ?? []).cast<Map<String, dynamic>>());
       // A new live capture must not overwrite an existing unsaved workout.
       if (d['day'] != null) {
@@ -339,6 +367,12 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         day = d['day'];
         planDay = d['plan_day'];
         planId = d['plan_id'];
+        final snapshot = session.offlineTraining;
+        if (snapshot != null &&
+            snapshot['saved'] == d['offline_snapshot'] &&
+            planId == null) {
+          offlineDayIndex = d['offline_day_index'] as int?;
+        }
         execution = d['execution'] == null
             ? null
             : Map<String, dynamic>.from(d['execution']);
@@ -379,6 +413,16 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
             detectedReps: widget.detectedSets.fold<int>(0, (a, b) => a + b),
           ),
         );
+      } else if (widget.initialPlanDay != null && !offline) {
+        final plan = widget.currentPlan;
+        final target = (plan?['days'] as List? ?? const [])
+            .where((d) => d['name'] == widget.initialPlanDay)
+            .firstOrNull;
+        if (target != null) {
+          planId = plan!['id'];
+          planDay = target['name'];
+          loadPlannedExercises(target);
+        }
       }
     } catch (_) {
       unreadable = true;
@@ -394,11 +438,16 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     if (loading || unreadable || saved != null) return Future.value();
     final raw = jsonEncode({
       'day': day,
+      if (offlineDay != null) ...{
+        'offline_snapshot': session.offlineTraining?['saved'],
+        'offline_day_index': offlineDayIndex,
+      },
       'duration': duration.text,
       'notes': notes.text,
       'exercises': entries.map((e) => e.draft()).toList(),
       'pending': pending,
       'queue': queued,
+      if (conflicts.isNotEmpty) 'conflicts': conflicts.toList(),
       if (template != null) 'template': template,
       'rejected': rejected,
       'live_capture_id': draftCaptureId,
@@ -527,6 +576,42 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     }
   }
 
+  void inspectQueued(Map<String, dynamic> item) {
+    if (!current) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text("${item['day']} · 本机记录"),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final row in item['exercises'] as List) ...[
+                Text(
+                  "${widget.exercises[row['exercise_id']]?['name'] ?? row['exercise_id']}",
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                for (final s in row['sets'] as List)
+                  Text(
+                    "${s['weight_kg']} kg × ${s['reps']} 次 · RPE ${s['rpe']}${s['pain'] == true ? ' · 不适' : ''}",
+                  ),
+              ],
+              if ((item['notes'] ?? '') != '') Text(item['notes']),
+              SelectableText("请求编号 ${item['request_id']}"),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> syncItem(
     Map<String, dynamic> item, {
     bool removeOnly = false,
@@ -546,10 +631,12 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
       }
       if (!mounted || !current) return;
       final index = queued.indexOf(item);
+      final wasBlocked = conflicts.remove(item['request_id']);
       queued.removeAt(index);
       try {
         await persist();
       } catch (_) {
+        if (wasBlocked) conflicts.add(item['request_id'] as String);
         queued.insert(index, item);
         rethrow;
       }
@@ -559,7 +646,16 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         await widget.onSaved();
       }
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted && current) {
+        final conflict =
+            queued.contains(item) && e is ApiFailure && e.status == 409;
+        if (conflict && conflicts.add(item['request_id'] as String)) {
+          unawaitedPersist();
+        }
+        setState(
+          () => error = conflict ? '同步冲突，本机记录已保留。请先核对训练历史，确认后再移除本机副本。' : '$e',
+        );
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -617,6 +713,9 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         await widget.request('/workouts', 'POST', pending),
       );
       if (!mounted || !current) return;
+      if (result['id'] != 'workout-${pending!['request_id']}') {
+        throw Exception('未收到对应记录的回执，请重试保存。');
+      }
       saved = result;
       await writeDraft(queueOnly(queued));
       if (mounted) setState(() {});
@@ -626,7 +725,9 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
         if (mounted) setState(() => error = '训练已保存，画像页面刷新失败，请返回后刷新。');
       }
       if (current) await review();
-      if (current) await evaluateProgression();
+      if (current && saved!['plan_progression'] == null) {
+        await evaluateProgression();
+      }
     } catch (e) {
       if (current &&
           pending != null &&
@@ -675,13 +776,19 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     try {
       final result = Map<String, dynamic>.from(
         await widget.request(
-          '/workouts/${saved!['id']}/progression',
+          '/workouts/${saved!['id']}/progression/preview',
           'POST',
           {},
         ),
       );
-      if (mounted) setState(() => progression = result);
-      await widget.onSaved();
+      if (result['workout_id'] != saved!['id']) throw Exception('评估回执与本次训练不符');
+      if (!current) return;
+      setState(() => progression = result);
+      try {
+        await widget.onSaved();
+      } catch (_) {
+        if (current) setState(() => progressionError = '评估已完成，请稍后刷新计划和记录。');
+      }
     } catch (e) {
       if (mounted) setState(() => progressionError = '训练已保存，进阶评估可重试：$e');
     } finally {
@@ -732,7 +839,68 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     }
   }
 
-  Future<void> runSets() async {
+  bool canTrim(List targets) {
+    if (entries.length != targets.length || draftCaptureId != null) {
+      return false;
+    }
+    for (final row in targets) {
+      final e = entries.where((e) => e.id == row['exercise_id']).firstOrNull;
+      if (e == null ||
+          e.sets.length != row['before'] ||
+          e.detectedReps != null ||
+          e.discomfort.text.trim().isNotEmpty ||
+          e.loadBasis != 'catalog') {
+        return false;
+      }
+      for (final s in e.sets) {
+        if (s.pain ||
+            s.assisted ||
+            s.setType != 'working' ||
+            [
+              s.weight,
+              s.reps,
+              s.rpe,
+              s.rir,
+              s.rest,
+            ].any((c) => c.text.isNotEmpty)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  Future<void> prepareTraining() async {
+    if (locked ||
+        offline ||
+        execution != null ||
+        planId == null ||
+        planDay == null) {
+      return;
+    }
+    final result = await showDialog<Map>(
+      context: context,
+      builder: (_) => PreparationDialog(
+        day: day,
+        canTrim: canTrim,
+        fetch: (useCheckin) async {
+          requireCurrent();
+          final report = await widget.request('/workouts/prepare', 'POST', {
+            'plan_id': planId,
+            'plan_day': planDay,
+            'readiness': readiness,
+            'use_checkin': useCheckin,
+          });
+          requireCurrent();
+          return report as Map;
+        },
+      ),
+    );
+    if (!current || result == null || locked) return;
+    await runSets(reduction: result);
+  }
+
+  Future<void> runSets({Map? reduction}) async {
     try {
       executionGroups();
       if (planId != null && planDay != null && execution == null) {
@@ -740,22 +908,64 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
           busy = true;
           error = null;
         });
+        if (reduction != null || startRequestId?.startsWith('light-') == true) {
+          startRequestId = reduction == null ? null : 'light-${newRequestId()}';
+        }
         startRequestId ??= 'start-${DateTime.now().microsecondsSinceEpoch}';
         await persist();
         requireCurrent();
-        execution = Map<String, dynamic>.from(
+        final frozen = Map<String, dynamic>.from(
           await widget.request('/workouts/start', 'POST', {
             'plan_id': planId,
             'plan_day': planDay,
             'day': day,
             'request_id': startRequestId,
+            if (reduction != null) ...{
+              'readiness': readiness,
+              'use_checkin': reduction['use_checkin'],
+              'reduction_revision': reduction['reduction_revision'],
+            },
           }),
         );
+        requireCurrent();
+        if (reduction != null) {
+          if (frozen['session_reduced'] != true ||
+              frozen['plan_id'] != planId ||
+              frozen['plan_day'] != planDay) {
+            throw Exception('未收到减量方案回执，草稿未更改');
+          }
+          final targets =
+              (frozen['plan_snapshot']['days'] as List).firstWhere(
+                    (d) => d['name'] == planDay,
+                  )['exercises']
+                  as List;
+          final expected = [
+            for (final e in entries)
+              {'exercise_id': e.id, 'before': e.sets.length},
+          ];
+          if (!canTrim(expected) ||
+              targets.length != entries.length ||
+              entries.any(
+                (e) => !targets.any(
+                  (t) =>
+                      t['exercise_id'] == e.id &&
+                      t['sets'] == (e.sets.length > 1 ? e.sets.length - 1 : 1),
+                ),
+              )) {
+            throw Exception('减量目标与草稿不一致，请重新核对');
+          }
+          for (final e in entries) {
+            if (e.sets.length > 1) e.sets.removeLast().dispose();
+          }
+          completedPlanDay = false;
+        }
+        execution = frozen;
         await persist();
       }
     } catch (e) {
       if (!mounted || !current) return;
       final offline =
+          reduction == null &&
           execution == null &&
           planDay != null &&
           (e is! ApiFailure || e.status >= 500);
@@ -797,7 +1007,7 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
     setState(() => busy = false);
     final steps = <Map<String, dynamic>>[];
     final destinations = <_SetDraft>[];
-    Map? dayTarget;
+    Map? dayTarget = offline ? offlineDay : null;
     final referencePlan = execution?['plan_snapshot'] ?? widget.currentPlan;
     if (referencePlan?['id'] == planId && planDay != null) {
       for (final d in referencePlan!['days']) {
@@ -910,7 +1120,9 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
           child: const Text('保留实际草稿，解除冻结以重新关联计划'),
         ),
       ],
-      if (planDay != null)
+      if (execution?['session_reduced'] == true)
+        const InfoStrip('仅本次减量 · 按冻结的组数核对实际完成情况，不计为原计划日达标。')
+      else if (planDay != null)
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           value: completedPlanDay,
@@ -992,8 +1204,16 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                     icon: Icons.cloud_upload_outlined,
                   ),
                   const Text('仅同步已确认的记录。同步后可从历史记录发起 AI 复盘。'),
+                  if (conflicts.isNotEmpty)
+                    const Text('有记录发生冲突，自动同步会在该条暂停。点开记录核对后可手动重试。'),
                   for (final item in queued)
                     ListTile(
+                      onTap: busy ? null : () => inspectQueued(item),
+                      subtitle: Text(
+                        conflicts.contains(item['request_id'])
+                            ? '同步冲突 · 查看详情'
+                            : '查看详情',
+                      ),
                       contentPadding: EdgeInsets.zero,
                       title: Text(
                         "${item['day']} · ${(item['exercises'] as List).length} 个动作",
@@ -1020,10 +1240,21 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                   ),
                   const SizedBox(height: 16),
                   WorkoutReview(record: saved!),
-                  if (progression != null) PlanChangeCard(event: progression!),
+                  if (progression != null && saved!['plan_progression'] == null)
+                    ProgressionPanel(
+                      workoutId: saved!['id'],
+                      initial: progression,
+                      request: (path, method, body) {
+                        requireCurrent();
+                        return widget.request(path, method, body);
+                      },
+                      refresh: widget.onSaved,
+                    ),
                   if (progressing) const LinearProgressIndicator(),
                   if (progressionError != null) Text(progressionError!),
-                  if (!progressing && progression == null)
+                  if (!progressing &&
+                      progression == null &&
+                      saved!['plan_progression'] == null)
                     TextButton(
                       onPressed: evaluateProgression,
                       child: const Text('评估下一次计划'),
@@ -1046,6 +1277,40 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                         ? '离线记录中。完成后加入本机队列，联网登录后自动同步。复盘可在历史记录中发起。'
                         : '记录实际完成的每一组。保存后生成复盘，并成为私教了解你的训练档案。',
                   ),
+                  if (session.offlineTraining case final Map data)
+                    OfflineTraining(
+                      data: data,
+                      catalog: widget.exercises,
+                      onUse:
+                          locked ||
+                              entries.isNotEmpty ||
+                              planId != null ||
+                              execution != null
+                          ? null
+                          : (day) {
+                              if (!current) return;
+                              final rows = day['exercises'] as List;
+                              if (rows.isEmpty ||
+                                  rows.any(
+                                    (r) => !widget.exercises.containsKey(
+                                      r['exercise_id'],
+                                    ),
+                                  )) {
+                                setState(() => error = '训练日含不可用动作，请联网更新资料。');
+                                return;
+                              }
+                              setState(() {
+                                error = null;
+                                offlineDayIndex = (data['days'] as List)
+                                    .indexOf(day);
+                                completedPlanDay = false;
+                                loadPlannedExercises(day);
+                              });
+                              changed();
+                            },
+                    ),
+                  if (offlineDay != null)
+                    Text("离线参考 · ${offlineDay!['name']} · 实际组次请自行确认"),
                   if (!locked && !kIsWeb && template != null)
                     Wrap(
                       children: [
@@ -1076,6 +1341,8 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                     ),
                   if (restored)
                     const InfoStrip('已恢复本机未完成草稿。', icon: Icons.restore),
+                  if (restored && widget.initialPlanDay != null)
+                    const Text('已保留原草稿，未自动切换到日历中的训练日。'),
                   if (otherCapture)
                     const Text('已有未完成训练草稿。本次实时计次尚未并入，请先保存草稿，再记录本次。'),
                   if (pending != null && !busy)
@@ -1126,6 +1393,12 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                           },
                   ),
                   planLink(),
+                  if (!offline && planDay != null && execution == null)
+                    OutlinedButton.icon(
+                      onPressed: locked ? null : prepareTraining,
+                      icon: const Icon(Icons.monitor_heart_outlined),
+                      label: const Text('开练前自查与本次减量'),
+                    ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     onPressed: locked || entries.isEmpty ? null : runSets,
@@ -1186,7 +1459,12 @@ class _WorkoutLogPageState extends State<WorkoutLogPage> {
                                   onPressed: locked
                                       ? null
                                       : () {
-                                          setState(() => entries.remove(e));
+                                          setState(() {
+                                            entries.remove(e);
+                                            if (entries.isEmpty) {
+                                              offlineDayIndex = null;
+                                            }
+                                          });
                                           e.dispose();
                                           changed();
                                         },

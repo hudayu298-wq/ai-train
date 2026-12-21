@@ -11,6 +11,8 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
 import 'coaching_engine.dart';
 import 'bar_tracker.dart';
+import 'set_review.dart';
+import 'session_review.dart';
 import 'motion_evidence_panel.dart';
 import 'motion_replay.dart';
 import 'motion_replay_page.dart';
@@ -24,8 +26,10 @@ class LiveSession extends StatefulWidget {
     this.exerciseDetails,
     this.assetBase = 'http://127.0.0.1:8000',
     this.onFinish,
+    this.history,
   });
   final String exerciseId;
+  final LiveHistory? history;
   final Map<String, dynamic>? exerciseDetails;
   final String assetBase;
   final Future<bool> Function(List<int>, int, String)? onFinish;
@@ -54,13 +58,18 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
       audioConfirmed = false,
       ready = false,
       tempo = false;
-  bool closing = false;
+  bool closing = false, useHistory = false;
+  String? lastCue, lastReview;
+  LiveHistory? get activeHistory => useHistory ? widget.history : null;
   int lastFrame = -200, reps = 0, latency = 0;
   String status = '点击开启相机，按示意框摆放支架';
   String? failure;
   int generation = 0;
   int motionGeneration = 0;
-  final completedSets = <int>[];
+  SessionReview session = SessionReview([]);
+  List<SetSnapshot> get completedSets => session.sets;
+  int firstEvent = 0;
+  int? finishedMinutes;
   int? trainingStarted;
   bool finishing = false;
   bool workoutEnded = false;
@@ -287,6 +296,8 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
       setState(() {
         ready = result.ready;
         status = result.message;
+        if (!result.ready) lastCue = null;
+        if (result.cue != null) lastCue = result.cue;
         reps = result.reps;
         latency = detectionMs;
       });
@@ -394,20 +405,28 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
         widget.onFinish == null) {
       return;
     }
-    setState(() {
-      finishing = true;
-      workoutEnded = true;
-    });
+    setState(() => finishing = true);
     try {
       final minutes =
+          finishedMinutes ??
           ((clock.elapsedMilliseconds - (trainingStarted ?? 0)) / 60000)
               .ceil()
               .clamp(1, 600);
       await releaseCamera();
       if (!mounted) return;
+      setState(
+        () => status = workoutEnded ? '检测已结束，请确认实际完成记录' : '相机已关闭。继续训练请重新开启相机。',
+      );
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (_) => SessionReviewDialog(session, history: activeHistory),
+      );
+      if (!mounted || proceed != true) return;
+      finishedMinutes = minutes;
+      workoutEnded = true;
       setState(() => status = '检测已结束，请确认实际完成记录');
       final saved = await widget.onFinish!(
-        List<int>.from(completedSets),
+        [for (final s in completedSets) s.reps],
         minutes,
         captureId,
       );
@@ -520,7 +539,7 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 12),
         InfoStrip(
-          status,
+          running && ready && lastCue != null ? lastCue! : status,
           icon: running ? Icons.timer_outlined : Icons.videocam_outlined,
         ),
         const SizedBox(height: 8),
@@ -557,6 +576,19 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
           ),
         Text('本次已结束 ${completedSets.length} 组检测；完成训练后需确认并保存实际组次。'),
         const SizedBox(height: 12),
+        if (!running && lastReview != null)
+          ExpansionTile(
+            title: const Text('查看上一组复盘'),
+            children: [
+              Text(lastReview!),
+              Text(session.restAdvice(activeHistory)),
+            ],
+          ),
+        if (!running && completedSets.isNotEmpty)
+          ExpansionTile(
+            title: const Text('本次训练总结'),
+            children: [Text(session.withGuidance(activeHistory))],
+          ),
         MotionEvidencePanel(
           evidence: engine.evidence,
           dropped: engine.droppedEvidence,
@@ -646,7 +678,7 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
           Text(failure!, style: const TextStyle(color: Colors.red)),
         if (native && camera == null)
           FilledButton(
-            onPressed: opening ? null : openCamera,
+            onPressed: opening || finishing || workoutEnded ? null : openCamera,
             child: Text(opening ? '开启中…' : '开启相机'),
           ),
         if (native) Text('本地处理 · 最近一次检测 ${latency}ms · 开发规则，计次未经真机评测'),
@@ -681,10 +713,23 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
             onChanged: (v) => setState(() => audioConfirmed = v ?? false),
           ),
         ],
+        if (widget.history case final LiveHistory history)
+          SwitchListTile(
+            value: useHistory,
+            title: const Text('参考近期同动作记录'),
+            subtitle: Text(
+              useHistory
+                  ? '${history.reference}\n${history.advice}'
+                  : '仅本次参考近 28 天内最多 3 次已确认记录，用于休息和下次训练建议。开启语音后，首组开始时会播报提示。',
+            ),
+            onChanged: running
+                ? null
+                : (value) => setState(() => useHistory = value),
+          ),
         SwitchListTile(
           value: tempo,
           title: const Text('实验性节奏提示'),
-          subtitle: const Text('根据动作周期提醒放慢节奏，尚未经教练验证；不判断姿态安全。'),
+          subtitle: const Text('在周期短于 1.2 秒或比本组前两次均值缩短至少 25% 时提醒。仅供复核。'),
           onChanged: running ? null : (v) => setState(() => tempo = v),
         ),
         FilledButton(
@@ -698,14 +743,17 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
               ? null
               : () {
                   engine.startSet();
+                  firstEvent = engine.droppedEvidence + engine.evidence.length;
                   motionGeneration++;
                   if (trace.enabled) traceViewConfirmed = true;
                   trainingStarted ??= clock.elapsedMilliseconds;
                   setState(() {
+                    lastCue = null;
                     running = true;
                     reps = 0;
                   });
-                  unawaited(speak('开始本组训练'));
+                  final personal = engine.setNumber == 1 ? activeHistory : null;
+                  unawaited(speak(personal?.spoken ?? '开始本组训练'));
                 },
           child: const Text('开始本组'),
         ),
@@ -716,19 +764,28 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
                   motionGeneration++;
                   final timestamp = clock.elapsedMilliseconds;
                   engine.endSet(timestamp);
+                  final review = reviewSet(engine);
                   trace.add(ReplayFrame(timestamp, 1, false, 0, 0, {}));
                   setState(() {
                     running = false;
-                    completedSets.add(reps);
+                    session = SessionReview([
+                      ...completedSets,
+                      SetSnapshot.capture(engine, generation, firstEvent),
+                    ]);
+                    lastReview = review;
                   });
+                  final trend = completedSets.length > 1
+                      ? '\n\n${session.trend}'
+                      : '';
                   engine.resetMotion();
                   unawaited(tts.stop());
                   showDialog<void>(
                     context: context,
                     builder: (context) => AlertDialog(
-                      title: const Text('本组结束'),
+                      title: const Text('组间复盘'),
+                      scrollable: true,
                       content: Text(
-                        '检测到 $reps 次动作周期，已暂存为第 ${completedSets.length} 组检测结果。\n可继续下一组；整次训练结束后确认重量、实际次数和感受，再生成复盘。',
+                        '$review$trend\n\n${session.restAdvice(activeHistory)}\n\n检测结果仅供复核。结束训练后请确认实际次数、重量和感受。',
                       ),
                       actions: [
                         TextButton(
@@ -743,7 +800,7 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
         ),
         if (widget.onFinish != null)
           FilledButton.icon(
-            onPressed: running || finishing || completedSets.isEmpty
+            onPressed: running || opening || finishing || completedSets.isEmpty
                 ? null
                 : finishWorkout,
             icon: const Icon(Icons.task_alt),
@@ -754,6 +811,29 @@ class _LiveSessionState extends State<LiveSession> with WidgetsBindingObserver {
         ),
       ],
     ),
+  );
+}
+
+class SessionReviewDialog extends StatelessWidget {
+  const SessionReviewDialog(this.review, {super.key, this.history});
+  final LiveHistory? history;
+  final SessionReview review;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('本次训练总结'),
+    scrollable: true,
+    content: Text(review.withGuidance(history)),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context, false),
+        child: const Text('返回'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, true),
+        child: const Text('去核对记录'),
+      ),
+    ],
   );
 }
 

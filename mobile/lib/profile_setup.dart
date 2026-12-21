@@ -658,14 +658,28 @@ class PlanChangeCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            event['action'] == 'edit_future_week'
+            event['undone_by'] != null
+                ? '已撤销本次调整'
+                : event['status'] == 'pending'
+                ? '调整预览 · 尚未生效'
+                : event['status'] == 'declined'
+                ? '已保留原计划'
+                : event['action'] == 'edit_future_week'
                 ? '第${event['week']}周已更新'
                 : event['status'] == 'applied'
                 ? '下次训练已更新'
                 : '下次训练评估',
             style: Theme.of(context).textTheme.titleLarge,
           ),
-          Text('${event['summary']}'),
+          if (event['undone_by'] == null) Text('${event['summary']}'),
+          if (event['evidence'] case final Map facts) ...[
+            Text(
+              '${event['training_day']} · ${facts['complete'] == true ? "已完成目标" : "未完全达标"} · 最高 RPE ${facts['max_rpe']}（上限 ${facts['ceiling']}）',
+            ),
+            Text(
+              '此前有 ${facts['prior_dates']} 个可比较达标日，设置要求含本次至少 ${facts['required_dates']} 天。',
+            ),
+          ],
           for (final c in event['changes'] as List? ?? [])
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -673,6 +687,30 @@ class PlanChangeCard extends StatelessWidget {
                 '${c['name']}\n${c['before']['weight_kg'] ?? '待确认'} kg × ${c['before']['reps']}次 → ${c['after']['weight_kg'] ?? '待确认'} kg × ${c['after']['reps']}次（${c['after']['sets']}组）\n${c['reason']}',
               ),
             ),
+          if (event['status'] == 'pending') ...[
+            if (event['cycle_complete'] == true)
+              const Text('确认后将标记本周期完成，下一周期需另行确认。')
+            else
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                initiallyExpanded: event['advance'] == true,
+                title: Text('确认后生效的第 ${event['next_week']} 周目标'),
+                children: [
+                  for (final day in event['next_days'] ?? []) ...[
+                    Text(
+                      day['name'],
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    for (final e in day['exercises'])
+                      Text(
+                        '${e['name']} · ${e['weight_kg'] == null ? "重量待确认" : "${e['weight_kg']} kg"} × ${e['reps']} 次 × ${e['sets']} 组'
+                        '${e['rest_seconds'] == null ? "" : " · 休息 ${e['rest_seconds']} 秒"}'
+                        '${e['target_rir'] == null ? "" : " · 余力 ${e['target_rir']} 次"}',
+                      ),
+                  ],
+                ],
+              ),
+          ],
           if (onUndo != null)
             TextButton(onPressed: onUndo, child: const Text('撤销这次调整')),
         ],

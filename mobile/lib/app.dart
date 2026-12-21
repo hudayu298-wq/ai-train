@@ -1,22 +1,26 @@
 import 'dart:convert';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:file_picker/file_picker.dart';
 import 'package:http_parser/http_parser.dart';
 
 import 'live/live_session.dart';
+import 'live/coaching_engine.dart' show LiveHistory;
 import 'live/bar_path_page.dart';
 import 'live/motion_replay_page.dart';
 import 'user_plan_editor.dart';
 import 'training_plan_overview.dart';
+import 'training_calendar.dart';
 import 'profile_setup.dart';
 import 'regional_strength_profile.dart';
 import 'fitness_onboarding.dart';
 import 'training_tools_page.dart';
 import 'library_page.dart';
 import 'coach_chat.dart';
+import 'coach_guidance.dart';
 import 'coach_memory.dart';
 import 'coach_avatar.dart';
 import 'reminders/coach_reminders.dart';
@@ -26,7 +30,10 @@ import 'coaches/coach_picker.dart';
 import 'coaches/coach_persona.dart';
 import 'ui_theme.dart';
 import 'ui_components.dart';
+import 'offline_training.dart';
 import 'workout_log.dart';
+import 'workout_history.dart';
+import 'progression_panel.dart';
 import 'auth/session.dart';
 import 'auth/auth_gate.dart';
 import 'auth/account_page.dart';
@@ -36,6 +43,7 @@ import 'research_page.dart';
 import 'knowledge_page.dart';
 import 'nutrition_guidance_page.dart';
 import 'meal_draft.dart';
+import 'meal_review.dart';
 import 'recipe_book.dart';
 import 'api_failure.dart';
 import 'mobility_page.dart';
@@ -161,7 +169,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   late final coachReminders = CoachReminders(ownerId: authSession.user?['id']);
   final mealDraft = MealDraft();
   String mealType = 'breakfast';
-  List<dynamic> mealPhotoItems = [];
   String? mealPhotoMessage;
   String portionSource = 'unknown';
   static const mealTypes = {
@@ -409,7 +416,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           path == '/nutrition/meal-photo/analyze' ||
                           path == '/coach/messages' ||
                           path.endsWith('/review') ||
-                          path.endsWith('/progression')
+                          path.endsWith('/progression/preview')
                       ? 110
                       : 20,
                 ),
@@ -423,7 +430,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     path == '/nutrition/meal-photo/analyze' ||
                     path == '/coach/messages' ||
                     path.endsWith('/review') ||
-                    path.endsWith('/progression')
+                    path.endsWith('/progression/preview')
                 ? 110
                 : 20,
           ),
@@ -452,6 +459,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             (path.startsWith('/health-data/') ||
                 path.startsWith('/mobility/') ||
                 path == '/nutrition-guidance/settings'));
+    if (privateMutation) invalidateOfflineTraining();
     if (mounted && privateMutation) {
       setState(() {
         clearDerivedViews();
@@ -547,9 +555,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final changed =
         privacyRevision != null && next != null && privacyRevision != next;
     privacyRevision = next;
+    if (next != null) invalidateOfflineTraining(unlessRevision: next);
     if (changed) {
       mealDraft.clear();
-      mealPhotoItems = [];
       mealPhotoMessage = null;
       unawaited(persistMeal());
       chatRefreshToken++;
@@ -771,6 +779,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget exerciseSelect() =>
       select('动作变式', exercise, exercises, (v) => exercise = v);
 
+  void openGuidanceArea(GuidanceArea area) {
+    if (!mounted || hidden) return;
+    if (area == GuidanceArea.trends) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => TrainingToolsPage(
+            request: (p, m, b) => request(p, method: m, body: b),
+            admin: authSession.user?['role'] == 'admin',
+          ),
+        ),
+      );
+    } else {
+      setState(() => tab = area == GuidanceArea.history ? 6 : 2);
+    }
+  }
+
   Widget planPanel() {
     if (plans.isEmpty) {
       return panel('我的训练计划', [
@@ -787,6 +811,55 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       Text(
         '第 ${p['cycle_week'] ?? 1} / ${p['cycle_weeks'] ?? 4} 周 · 每周 ${(p['days'] as List).length} 次 · 版本 ${p['version'] ?? 1}',
         style: const TextStyle(color: AppColors.muted),
+      ),
+      OutlinedButton.icon(
+        onPressed: () async {
+          final choice = await Navigator.push<Map>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => TrainingCalendar(
+                request: (path, method, body) =>
+                    request(path, method: method, body: body),
+              ),
+            ),
+          );
+          if (!mounted || choice == null) return;
+          if (choice['reminders'] == true) {
+            setState(() => tab = 5);
+            return;
+          }
+          await perform(() async {
+            final latest = await request('/training/calendar');
+            if (!mounted || hidden) return;
+            if (latest['revision'] != choice['revision'] ||
+                plans.isEmpty || plans.first['id'] != choice['plan_id']) {
+              await refresh();
+              if (mounted) notify('训练安排已变化，请重新打开日历核对');
+              return;
+            }
+            await openWorkoutLog(initialPlanDay: choice['name']);
+          });
+        },
+        icon: const Icon(Icons.calendar_month_outlined),
+        label: const Text('训练日历与执行率'),
+      ),
+      OutlinedButton.icon(
+        onPressed: busy ? null : () async {
+          final result = await openGuidance(
+            context,
+            (path, method, body) => request(path, method: method, body: body),
+          );
+          if (!mounted || result == null) return;
+          if (result.area != null) {
+            openGuidanceArea(result.area!);
+            return;
+          }
+          if (result.summary == null) return;
+          notify(result.summary!);
+          await perform(refresh);
+        },
+        icon: const Icon(Icons.tips_and_updates_outlined),
+        label: const Text('今日训练建议'),
       ),
       if (p['cycle_week'] is int &&
           p['cycle_weeks'] is int &&
@@ -806,6 +879,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           padding: EdgeInsets.only(top: 12),
           child: Text('本周期已完成，可根据最新画像生成下一周期。'),
         ),
+      for (final w in workouts)
+        if (w['pending_progression'] == true && w['plan_id'] == p['id'])
+          ExpansionTile(
+            key: ValueKey('pending-${w['id']}'),
+            title: const Text('有待确认的训练调整'),
+            subtitle: Text("${w['day']} · ${w['plan_day']}"),
+            children: [progressionFor(w)],
+          ),
       if (p['latest_change'] != null)
         PlanChangeCard(
           event: Map<String, dynamic>.from(p['latest_change']),
@@ -949,6 +1030,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   };
 
   Future<bool> openWorkoutLog({
+    String? initialPlanDay,
     String? liveId,
     List<int> detected = const [],
     int? minutes,
@@ -964,6 +1046,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           currentPlan: plans.isEmpty
               ? null
               : Map<String, dynamic>.from(plans.first),
+          initialPlanDay: initialPlanDay,
           liveExerciseId: liveId,
           detectedSets: detected,
           liveDurationMinutes: minutes,
@@ -1071,6 +1154,52 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     ],
   );
 
+  int _trainingEpoch = 0;
+  void invalidateOfflineTraining({String? unlessRevision}) {
+    if (unlessRevision == null) _trainingEpoch++;
+    authSession.clearTraining(unlessRevision: unlessRevision).catchError((
+      Object _,
+    ) {
+      if (mounted) notify('清除离线训练资料失败，请手动清除');
+    });
+  }
+
+  Future<void> downloadTraining() async {
+    final epoch = _trainingEpoch, generation = authSession.sessionGeneration;
+    final owner = authSession.workoutKey, revision = privacyRevision;
+    final result = await Future.wait([request('/plans'), request('/workouts')]);
+    if (!mounted ||
+        epoch != _trainingEpoch ||
+        generation != authSession.sessionGeneration ||
+        owner != authSession.workoutKey ||
+        revision != privacyRevision) {
+      throw Exception('资料已变化，请刷新后重试');
+    }
+    final days = result[0] as List;
+    final snapshot = trainingSnapshot(
+      days.isEmpty ? null : days.first,
+      result[1]['items'],
+      DateTime.now(),
+    );
+    await authSession.cacheExercises(
+      workoutExercises,
+      snapshot: snapshot,
+      revision: revision,
+    );
+    if (mounted && epoch == _trainingEpoch && revision == privacyRevision) {
+      notify(
+        '已保存 ${snapshot['days'].length} 个训练日和 ${snapshot['history'].length} 次训练',
+      );
+    }
+  }
+
+  Widget progressionFor(Map w) => ProgressionPanel(
+    key: ValueKey(w['id']),
+    workoutId: w['id'],
+    request: (path, method, body) => request(path, method: method, body: body),
+    refresh: refresh,
+  );
+
   Widget historyPage() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -1082,14 +1211,50 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           icon: const Icon(Icons.task_alt),
           label: const Text('记录本次训练'),
         ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.insights),
+          label: const Text('查看动作表现与进阶设置'),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => TrainingToolsPage(
+                request: (p, m, b) => request(p, method: m, body: b),
+                admin: authSession.user?['role'] == 'admin',
+              ),
+            ),
+          ),
+        ),
+        if (!kIsWeb) ...[
+          const Text(
+            '将当前计划和最近 10 次训练的组次、不适标记存到本机，离线可读 7 天。离线时可能看不到其他设备的更新或删除。',
+          ),
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: busy ? null : () => perform(downloadTraining),
+                child: const Text('保存离线计划与历史'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => perform(() async {
+                        _trainingEpoch++;
+                        await authSession.clearTraining();
+                        if (mounted) notify('已清除离线计划与历史，草稿和待同步记录保留');
+                      }),
+                child: const Text('清除离线计划与历史'),
+              ),
+            ],
+          ),
+        ],
       ]),
       panel(
         '训练历史',
         workouts.isEmpty
             ? [const InfoStrip('还没有确认的训练记录', icon: Icons.history)]
             : [
-                for (final w in workouts)
-                  ExpansionTile(
+                WorkoutHistory(
+                  records: workouts,
+                  buildRow: (w) => ExpansionTile(
                     tilePadding: EdgeInsets.zero,
                     title: Text(
                       '${w['day']} · ${(w['exercises'] as List).map((e) => e['name']).join('、')}',
@@ -1097,6 +1262,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     subtitle: Text(
                       w['source'] == 'legacy'
                           ? '旧版动作记录'
+                          : w['pending_progression'] == true
+                          ? '有待确认的训练调整'
                           : '${w['summary']?['summary'] ?? ''}${w['ai_review'] == null ? ' · 基础复盘' : ' · 已有 AI 复盘'}',
                     ),
                     children: [
@@ -1114,6 +1281,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       if ('${w['notes'] ?? ''}'.isNotEmpty)
                         Text('整体感受：${w['notes']}'),
                       WorkoutReview(record: Map<String, dynamic>.from(w)),
+                      if (w['plan_id'] != null &&
+                          w['plan_progression'] == null &&
+                          w['source'] != 'legacy')
+                        progressionFor(w),
                       if (w['source'] != 'legacy' && w['ai_review'] == null)
                         TextButton(
                           onPressed: busy
@@ -1134,6 +1305,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         ),
                     ],
                   ),
+                ),
               ],
       ),
     ],
@@ -1330,6 +1502,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               MaterialPageRoute<void>(
                 builder: (_) => NutritionGuidancePage(
                   request: (p, m, b) => request(p, method: m, body: b),
+                  openHealth: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => HealthDataPage(
+                        deviceSync: deviceSync,
+                        request: (p, m, b) => request(p, method: m, body: b),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );
@@ -1517,6 +1697,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               ),
             const Text('仅保存上方清单。表单中的新食物需先加入这餐。'),
+            OutlinedButton.icon(
+              onPressed: busy ? null : () => perform(() => reviewMeal(const [])),
+              icon: const Icon(Icons.calculate_outlined),
+              label: const Text('预览清单营养与今日累计'),
+            ),
             TextButton(
               onPressed: busy ? null : () => changeMeal(mealDraft.clear),
               child: const Text('清空这餐草稿'),
@@ -1537,36 +1722,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           label: const Text('识别餐食照片'),
         ),
         if (mealPhotoMessage != null) Text(mealPhotoMessage!),
-        for (final item in mealPhotoItems)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              '${item['label']} · ${item['catalog_name'] ?? '需手动选择食物'}',
-            ),
-            subtitle: Text(
-              '${item['estimated_grams'] == null ? '份量待填写' : '估计 ${item['estimated_grams']} g'}'
-              ' · ${item['confidence'] == 'medium' ? '中等把握' : '把握较低'}\n${item['uncertainty']}',
-            ),
-            trailing: item['food_id'] == null
-                ? null
-                : TextButton(
-                    onPressed: busy || mealDraft.pending != null
-                        ? null
-                        : () => fillMealPhoto(item),
-                    child: const Text('填入'),
-                  ),
-            onTap: item['food_id'] != null || busy || mealDraft.pending != null
-                ? null
-                : () => fillMealPhoto(item),
-          ),
-        if (mealPhotoItems.isNotEmpty)
-          TextButton(
-            onPressed: () => setState(() {
-              mealPhotoItems = [];
-              mealPhotoMessage = null;
-            }),
-            child: const Text('关闭餐照候选'),
-          ),
       ]),
       for (final group in nutrition?['groups'] ?? [])
         panel('${group['label']} · ${group['totals']['kcal']} kcal', [
@@ -1690,7 +1845,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         }, (v) => liveExercise = v),
         ...[
           for (final e in catalog?['exercises'] ?? [])
-            if (e['id'] == liveExercise) Text(e['view']),
+            if (e['id'] == liveExercise) ...[
+              Text(e['view']),
+              TextButton.icon(
+                icon: const Icon(Icons.menu_book_outlined),
+                label: Text("查看${e['name']}相关知识"),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => KnowledgePage(
+                      exerciseId: e['id'],
+                      exerciseName: e['name'],
+                      request: (p, m, b) => request(p, method: m, body: b),
+                    ),
+                  ),
+                ),
+              ),
+            ],
         ],
         const SizedBox(height: 12),
         FilledButton.icon(
@@ -1702,6 +1872,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   MaterialPageRoute<void>(
                     builder: (_) => LiveSession(
                       exerciseId: liveExercise,
+                      history: LiveHistory.latest(
+                        workouts,
+                        liveExercise,
+                        DateTime.now().toUtc().add(const Duration(hours: 8)),
+                      ),
                       onFinish: (sets, minutes, captureId) => openWorkoutLog(
                         liveId: liveExercise,
                         detected: sets,
@@ -1832,9 +2007,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
     if (consent != true || !mounted) return;
     setState(() {
-      mealPhotoItems = [];
       mealPhotoMessage = null;
     });
+    final epoch = privateViewEpoch;
+    final today = mealDay;
     final result = await request(
       '/nutrition/meal-photo/analyze',
       method: 'POST',
@@ -1843,34 +2019,46 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         'consent_to_send': true,
       },
     );
-    if (!mounted) return;
-    setState(() {
-      mealPhotoItems = (result['items'] as List?) ?? [];
-      mealPhotoMessage = result['message'];
-    });
+    if (!mounted || hidden || epoch != privateViewEpoch || today != mealDay) return;
+    final candidates = result['items'] as List? ?? [];
+    if (candidates.isEmpty) {
+      setState(() => mealPhotoMessage = result['message']);
+      return;
+    }
+    await reviewMeal(candidates);
   }
 
-  void fillMealPhoto(Map item) {
-    final id = item['food_id'];
-    final matched = (catalog?['foods'] as List? ?? []).any(
-      (entry) => entry['id'] == id,
-    );
-    setState(() {
-      if (matched) {
-        food = id;
-        grams.text = item['estimated_grams'] == null
-            ? ''
-            : '${item['estimated_grams']}';
-      } else {
-        grams.clear();
-      }
-      portionSource = 'estimated';
-    });
-    if (!matched) {
-      openLibrary(kind: 'foods');
-    } else {
-      notify('已填入表单。请核对食物、克重和餐次，再保存饮食。');
+  Future<void> reviewMeal(List candidates) async {
+    final today = mealDay;
+    final epoch = privateViewEpoch;
+    final revision = privacyRevision;
+    if (mealDraft.pending != null ||
+        (mealDraft.parts.isNotEmpty && mealDraft.day != today)) {
+      throw Exception('请先处理已有清单或待确认的保存请求');
     }
+    final added = await Navigator.of(context).push<List<MealPart>>(
+      MaterialPageRoute(
+        builder: (_) => MealReview(
+          day: today,
+          foods: catalog?['foods'] ?? const [],
+          existing: List.of(mealDraft.parts),
+          candidates: candidates,
+          request: (p, m, b) => request(p, method: m, body: b),
+        ),
+      ),
+    );
+    if (!mounted || added == null || added.isEmpty) return;
+    if (hidden || epoch != privateViewEpoch || revision != privacyRevision ||
+        today != mealDay || mealDraft.pending != null ||
+        mealDraft.parts.length + added.length > 20) {
+      throw Exception('日期、授权或清单已变化，未加入，请重新核对');
+    }
+    changeMeal(() {
+      for (final part in added) {
+        mealDraft.add(part, today);
+      }
+    });
+    notify('已加入清单，请核对餐次并确认保存。');
   }
 
   static const pageTitles = [
@@ -2245,6 +2433,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                 child: CoachChat(
                                   request: (path, method, body) =>
                                       request(path, method: method, body: body),
+                                  openArea: openGuidanceArea,
+                                  guidanceToken: tab == 0 && !hidden && !rechecking && plans.isNotEmpty
+                                      ? appliedRefresh
+                                      : null,
                                   onProfileChanged: profileFromChat,
                                   refreshToken: chatRefreshToken,
                                   coachName: coachReminders.settings.coachName,
@@ -2280,6 +2472,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                       ),
                                       child: ReminderPage(
                                         service: coachReminders,
+                                        calendar: () async => Map.from(
+                                          await request('/training/calendar'),
+                                        ),
                                         sync: syncReminderSettings,
                                         onChooseCoach: chooseCoach,
                                         readSaved: () async =>

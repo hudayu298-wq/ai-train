@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import '../api_failure.dart';
+
 const apiBase = String.fromEnvironment(
   'API_BASE',
   defaultValue: 'http://127.0.0.1:8000',
@@ -81,27 +83,98 @@ class AuthSession extends ChangeNotifier {
   String get _index => 'offline.catalog.v1.$apiBase';
   String get _binding => sha256.convert(utf8.encode(_refresh!)).toString();
 
-  Future<void> cacheExercises(
-    Map<String, Map<String, dynamic>> exercises,
-  ) async {
-    if (kIsWeb || user == null || _refresh == null || exercises.isEmpty) return;
-    await storage.write(
-      key: _index,
-      value: jsonEncode({
-        'binding': _binding,
-        'owner': workoutKey,
-        'until': DateTime.now()
-            .add(const Duration(days: 7))
-            .millisecondsSinceEpoch,
-        'items': {
-          for (final e in exercises.entries)
-            e.key: {
-              for (final field in ['name', 'movement_pattern', 'weight_basis'])
-                field: e.value[field],
-            },
-        },
-      }),
+  Future<void>? _catalogWrites;
+  Future<void> _serializeCatalog(Future<void> Function() operation) {
+    final task = (_catalogWrites ?? Future<void>.value()).then(
+      (_) => operation(),
     );
+    _catalogWrites = task.catchError((Object _) {});
+    return task;
+  }
+
+  Map<String, dynamic>? _training;
+  Map<String, dynamic>? get offlineTraining {
+    final data = _training;
+    if (offlineExercises == null || data == null || !_valid(data)) return null;
+    return data;
+  }
+
+  bool _valid(Map data) =>
+      DateTime.now().millisecondsSinceEpoch <
+      (data['saved'] as int) + const Duration(days: 7).inMilliseconds;
+
+  Future<void> cacheExercises(
+    Map<String, Map<String, dynamic>> exercises, {
+    Map<String, dynamic>? snapshot,
+    String? revision,
+  }) async {
+    if (kIsWeb ||
+        workoutKey == null ||
+        user == null ||
+        _refresh == null ||
+        exercises.isEmpty) {
+      if (snapshot != null) throw Exception('请先登录并载入动作目录');
+      return;
+    }
+    final generation = _generation, owner = workoutKey;
+    await _serializeCatalog(() async {
+      final raw = await storage.read(key: _index);
+      if (generation != _generation ||
+          owner != workoutKey ||
+          _refresh == null) {
+        throw Exception('登录状态已变化');
+      }
+      final old = raw == null ? null : jsonDecode(raw) as Map;
+      final previous = old?['training'] as Map?;
+      final keep =
+          previous != null &&
+          old?['owner'] == owner &&
+          old?['binding'] == _binding &&
+          _valid(previous);
+      await storage.write(
+        key: _index,
+        value: jsonEncode({
+          'binding': _binding,
+          'owner': owner,
+          'until': DateTime.now()
+              .add(const Duration(days: 7))
+              .millisecondsSinceEpoch,
+          if (snapshot != null)
+            'training': {...snapshot, 'revision': revision}
+          else if (keep)
+            'training': previous,
+          'items': {
+            for (final e in exercises.entries)
+              e.key: {
+                for (final field in [
+                  'name',
+                  'movement_pattern',
+                  'weight_basis',
+                ])
+                  field: e.value[field],
+              },
+          },
+        }),
+      );
+    });
+  }
+
+  Future<void> clearTraining({String? unlessRevision}) {
+    if (kIsWeb) return Future.value();
+    final owner = workoutKey;
+    _training = null;
+    return _serializeCatalog(() async {
+      final raw = await storage.read(key: _index);
+      if (raw == null) return;
+      final data = jsonDecode(raw) as Map;
+      if (data['owner'] != owner || data['training'] == null) return;
+      if (unlessRevision != null &&
+          data['training']['revision'] == unlessRevision) {
+        return;
+      }
+      data.remove('training');
+      await storage.write(key: _index, value: jsonEncode(data));
+    });
   }
 
   Future<void> _offline() async {
@@ -114,6 +187,7 @@ class AuthSession extends ChangeNotifier {
     }
     offlineExercises = Map<String, Map<String, dynamic>>.from(data['items']);
     _offlineKey = data['owner'] as String;
+    _training = data['training'] as Map<String, dynamic>?;
   }
 
   int editors = 0;
@@ -132,11 +206,21 @@ class AuthSession extends ChangeNotifier {
       final item = queue.first as Map;
       final id = item['request_id'];
       if (id is! String || id.isEmpty) return;
-      final response = await request(
-        '/workouts',
-        method: 'POST',
-        body: item,
-      ).timeout(const Duration(seconds: 40));
+      if ((draft['conflicts'] as List? ?? []).contains(id)) return;
+      final dynamic response;
+      try {
+        response = await request(
+          '/workouts',
+          method: 'POST',
+          body: item,
+        ).timeout(const Duration(seconds: 40));
+      } on ApiFailure catch (e) {
+        if (e.status != 409) rethrow;
+        if (await readWorkout(key, generation) != raw || editors > 0) return;
+        draft['conflicts'] = [...?draft['conflicts'] as List?, id];
+        await storeWorkout(key, generation, jsonEncode(draft));
+        return;
+      }
       if (response is! Map || response['id'] != 'workout-$id') return;
       if (await readWorkout(key, generation) != raw || editors > 0) return;
       queue.removeAt(0);
@@ -176,6 +260,7 @@ class AuthSession extends ChangeNotifier {
   }
 
   Future<void> restore() async {
+    _training = null;
     _offlineKey = null;
     offlineExercises = null;
     try {
@@ -203,6 +288,7 @@ class AuthSession extends ChangeNotifier {
     bool refreshed = false,
   }) async {
     final previousBinding = refreshed && _refresh != null ? _binding : null;
+    _training = null;
     _offlineKey = null;
     offlineExercises = null;
     if (!refreshed) _generation++;
@@ -223,15 +309,17 @@ class AuthSession extends ChangeNotifier {
     }
     if (!kIsWeb && previousBinding != null) {
       try {
-        final raw = await storage.read(key: _index);
-        if (raw != null && _refresh != null) {
-          final data = jsonDecode(raw) as Map;
-          if (data['owner'] == workoutKey &&
-              data['binding'] == previousBinding) {
-            data['binding'] = _binding;
-            await storage.write(key: _index, value: jsonEncode(data));
+        await _serializeCatalog(() async {
+          final raw = await storage.read(key: _index);
+          if (raw != null && _refresh != null) {
+            final data = jsonDecode(raw) as Map;
+            if (data['owner'] == workoutKey &&
+                data['binding'] == previousBinding) {
+              data['binding'] = _binding;
+              await storage.write(key: _index, value: jsonEncode(data));
+            }
           }
-        }
+        });
       } catch (_) {
         /* A stale cache is rejected at offline startup. */
       }
@@ -307,7 +395,10 @@ class AuthSession extends ChangeNotifier {
         .timeout(const Duration(seconds: 30));
     final data = jsonDecode(utf8.decode(response.bodyBytes));
     if (response.statusCode >= 400) {
-      throw Exception(data['detail'] is String ? data['detail'] : '请求失败');
+      throw ApiFailure(
+        response.statusCode,
+        data['detail'] is String ? data['detail'] : '请求失败',
+      );
     }
     return data;
   }
@@ -322,6 +413,7 @@ class AuthSession extends ChangeNotifier {
     final draft = mealKey;
     final workout = workoutKey;
     _generation++;
+    _training = null;
     _offlineKey = null;
     offlineExercises = null;
     _access = _refresh = null;
@@ -329,7 +421,7 @@ class AuthSession extends ChangeNotifier {
     try {
       await Future.wait([
         if (!kIsWeb) storage.delete(key: _key),
-        if (!kIsWeb) storage.delete(key: _index),
+        if (!kIsWeb) _serializeCatalog(() => storage.delete(key: _index)),
         if (draft != null) storeMeal(draft, null),
         if (workout != null) storeWorkout(workout, _generation, null),
       ]);

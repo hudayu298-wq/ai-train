@@ -9,6 +9,7 @@ class BarTracker {
   List<int>? template;
   final points = <Offset>[];
   int last = 0;
+  (int, int, int)? _geometry;
   bool lost = false;
   Offset? _candidate;
   int _candidateAt = -1000;
@@ -150,6 +151,7 @@ class BarTracker {
     rim = false;
     automatic = false;
     _candidate = null;
+    _geometry = null;
     _candidateAt = -1000;
     seed = start;
     template = null;
@@ -166,12 +168,15 @@ class BarTracker {
 
   void update(CameraImage frame, int rotation, int ms) {
     if (seed == null || lost) return;
+    final geometry = (frame.width, frame.height, rotation);
     if (frame.planes.length != 1 ||
         (rotation != 90 && rotation != 270) ||
-        (template != null && ms - last > 450)) {
+        (template != null &&
+            (ms <= last || ms - last > 450 || _geometry != geometry))) {
       stop();
       return;
     }
+    _geometry = geometry;
     last = ms;
     final plane = frame.planes.first;
     final stride = plane.bytesPerRow, bytes = plane.bytes;

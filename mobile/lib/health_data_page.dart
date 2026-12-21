@@ -531,7 +531,7 @@ class _HealthDataPageState extends State<HealthDataPage> {
     }
   }
 
-  Future<void> importHealthConnect() async {
+  Future<void> importHealthConnect({bool weightOnly = false}) async {
     final state =
         await widget.request('/health-data/import-state', 'GET', null) as Map;
     if (!mounted) return;
@@ -542,7 +542,16 @@ class _HealthDataPageState extends State<HealthDataPage> {
       if (await _healthConnect.invokeMethod<bool>('available') != true) {
         throw Exception('需要支持 Health Connect 的 Android 14 或更新版本。');
       }
-      records = await _healthConnect.invokeListMethod<Object?>('read') ?? [];
+      records =
+          await _healthConnect.invokeListMethod<Object?>(
+            weightOnly ? 'readWeight' : 'read',
+          ) ??
+          [];
+      if (records.cast<Map>().any(
+        (r) => (r['metric'] == 'weight_kg') != weightOnly,
+      )) {
+        throw Exception('读取的指标与本次选择不一致，请重新导入。');
+      }
     } on PlatformException catch (error) {
       throw Exception(switch (error.code) {
         'permission_denied' => '未取得读取权限，可在系统设置里检查健康数据授权。',
@@ -552,6 +561,7 @@ class _HealthDataPageState extends State<HealthDataPage> {
     }
     if (!mounted) return;
     if (records.isEmpty) {
+      if (weightOnly) throw Exception('近 28 天没有可导入的体重，请检查体重秤是否已同步。');
       throw Exception('近 28 天没有可导入的记录。请检查来源应用是否已同步，以及睡眠记录是否包含实际睡着的阶段。');
     }
     final latest = <String, Map>{};
@@ -589,6 +599,27 @@ class _HealthDataPageState extends State<HealthDataPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('近 28 天 · 已跳过 ${latest.length - changes.length} 条无更新记录'),
+                if (weightOnly)
+                  const Text('体重仅本次读取，不加入自动同步。营养校准需要另行授权，仅采用符合条件的同源秤重或手填记录。'),
+                if (weightOnly)
+                  ExpansionTile(
+                    title: const Text('核对体重与来源'),
+                    children: [
+                      for (final row in changes)
+                        ListTile(
+                          title: Text(
+                            "${row['value']} kg · ${switch (row['method']) {
+                              'scale' => '体重秤',
+                              'self_report' => '手填',
+                              _ => '来源待核实',
+                            }}",
+                          ),
+                          subtitle: Text(
+                            "${DateTime.parse(row['observed_at']).toLocal()}\n${row['source_app']} ${row['device'] ?? ''}",
+                          ),
+                        ),
+                    ],
+                  ),
                 for (final metric in metrics)
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
@@ -796,7 +827,19 @@ class _HealthDataPageState extends State<HealthDataPage> {
                             : () =>
                                   run(importHealthConnect, notifySaved: false),
                         icon: const Icon(Icons.watch_outlined),
-                        label: const Text('从 Health Connect 导入'),
+                        label: const Text('从 Health Connect 导入恢复指标'),
+                      ),
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => run(
+                                () => importHealthConnect(weightOnly: true),
+                                notifySaved: false,
+                              ),
+                        icon: const Icon(Icons.monitor_weight_outlined),
+                        label: const Text('从 Health Connect 导入体重'),
                       ),
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android)

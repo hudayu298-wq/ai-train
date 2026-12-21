@@ -193,11 +193,13 @@ def test_mail_worker_delivers_encrypted_queue_with_tls(monkeypatch, ssl_enabled)
     monkeypatch.setattr(send_mail.d, 'get_engine', lambda: original_engine(app.DB))
     monkeypatch.setattr(send_mail, 'auth', auth)
     monkeypatch.setenv('SMTP_SSL', str(ssl_enabled).lower())
+    monkeypatch.delenv('SMTP_PORT', raising=False)  # Exercise the transport-specific default.
     monkeypatch.setenv('SMTP_USERNAME', 'smtp-test-user')
     monkeypatch.setenv('SMTP_PASSWORD', 'smtp-test-authorization')
     sent, tls = [], []
     class FakeSmtp:
         def __init__(self, *args, **kwargs):
+            assert args[1] == (465 if ssl_enabled else 587)
             assert kwargs.get('context') is not None if ssl_enabled else True
         def __enter__(self): return self
         def __exit__(self, *args): pass

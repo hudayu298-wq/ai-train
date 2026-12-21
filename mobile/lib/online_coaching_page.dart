@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'auth/session.dart';
 import 'request_id.dart';
 import 'online_coaching_chat.dart';
+import 'review_feedback.dart';
 import 'profile_setup.dart';
 import 'ui_components.dart';
 
@@ -155,6 +156,9 @@ class _OnlineCoachingPageState extends State<OnlineCoachingPage> {
       await widget.request('$_root$path', method, body);
       await load();
     } catch (e) {
+      if (path.endsWith('/feedback')) {
+        await load();
+      }
       if (mounted) {
         setState(() {
           error = '$e';
@@ -440,14 +444,26 @@ class _OnlineCoachingPageState extends State<OnlineCoachingPage> {
                                   ],
                                 ),
                                 for (final r in (o['reviews'] as List? ?? []))
-                                  ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text(
-                                      r['valid'] == true
-                                          ? '教练建议 · 待你判断'
-                                          : '建议已失效',
-                                    ),
-                                    subtitle: Text('${r['text']}'),
+                                  ReviewFeedback(
+                                    key: ValueKey(r['id']),
+                                    review: r,
+                                    respond:
+                                        busy ||
+                                            o['status'] != 'active' ||
+                                            o['student_id'] == null ||
+                                            o['student_id'] !=
+                                                authSession.user?['id']
+                                        ? null
+                                        : (choice, version) async {
+                                            await act(
+                                              "/orders/${o['id']}/reviews/${r['id']}/feedback",
+                                              {
+                                                'choice': choice,
+                                                'version': version,
+                                              },
+                                              'PUT',
+                                            );
+                                          },
                                   ),
                               ],
                             ),

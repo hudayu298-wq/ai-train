@@ -26,7 +26,8 @@ def test_photo_returns_only_confirmable_catalog_candidates(monkeypatch):
         photo = base64.b64decode(contents[1]['image_url']['url'].split(',')[1])
         with Image.open(io.BytesIO(photo)) as image:
             assert not image.getexif()
-        suggestions = {'items': [candidate, {**candidate, 'food_id': 'invented', 'estimated_grams': None}]}
+        suggestions = {'items': [candidate, {**candidate, 'food_id': 'invented', 'estimated_grams': None},
+            {**candidate, 'food_id': 'usda_168877', 'label':'煮熟米饭'}, candidate]}
         return httpx.Response(200, json={'choices': [{
             'finish_reason': 'stop', 'message': {'content': json.dumps(suggestions)},
         }]})
@@ -42,6 +43,8 @@ def test_photo_returns_only_confirmable_catalog_candidates(monkeypatch):
     assert body['status'] == 'needs_review'
     assert body['items'][0]['food_id'] == 'usda_168914'
     assert body['items'][1]['food_id'] is None
+    assert body['items'][2]['food_id'] is None and '生熟' in body['items'][2]['warnings'][0]
+    assert '重复' in body['items'][3]['warnings'][0]
     assert not client.get('/api/meals').json()
     food = client.get('/api/library/foods/usda_168914').json()
     assert any(p['grams'] == 176 for p in food['portion_options'])

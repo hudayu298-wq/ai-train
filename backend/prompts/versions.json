@@ -1,6 +1,6 @@
 {
-  "coach": "coach-3.3-memory",
-  "agent": "agent-5-domain-funnel",
+  "coach": "coach-3.4-training-reference",
+  "agent": "agent-5.1-training-reference",
   "plan": "plan-8-memory",
   "review": "review-2",
   "progression": "progression-4-training-program",

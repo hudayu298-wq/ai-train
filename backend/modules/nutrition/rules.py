@@ -144,6 +144,11 @@ def effective_target(db, profile):
     return effective_explanation(db, profile)['target']
 
 
+def nutrients_for(food, grams):
+    return {k: float((Decimal(str(food[k])) * Decimal(str(grams)) / 100).quantize(
+        Decimal('.1'), rounding=ROUND_HALF_UP)) for k in NUTRIENTS}
+
+
 def record_meal(db, payload, food, day):
     try:
         from ...services import privacy
@@ -166,8 +171,7 @@ def record_meal(db, payload, food, day):
         raise HTTPException(422, '食物不存在')
     value = {**payload, 'input': payload, 'day': day, 'name': food['name'],
         'food_state': food['state'], 'food_source': food['source_label'],
-        'nutrients': {k: float((Decimal(str(food[k])) * Decimal(str(payload['grams'])) / 100).quantize(
-            Decimal('.1'), rounding=ROUND_HALF_UP)) for k in NUTRIENTS},
+        'nutrients': nutrients_for(food, payload['grams']),
         'source': food.get('source_kind', 'user'), 'created_at': datetime.now(timezone.utc).isoformat()}
     db.write('meal', key, value)
     invalidate_diary(db, day)

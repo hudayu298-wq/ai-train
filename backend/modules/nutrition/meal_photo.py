@@ -4,6 +4,7 @@ import base64
 import binascii
 import io
 import json
+import re
 from typing import Literal
 
 import httpx
@@ -86,7 +87,7 @@ async def analyze(body, foods):
                                                                 {'type': 'image_url', 'image_url': {'url': photo}}]}]})
         response.raise_for_status()
         choice = response.json()['choices'][0]
-        if choice.get('finish_reason') != 'stop':
+        if not isinstance(choice, dict) or choice.get('finish_reason') != 'stop':
             raise ValueError('truncated result')
         proposed = ProposedItems.model_validate_json(choice['message']['content'])
     except httpx.TimeoutException:
@@ -96,7 +97,19 @@ async def analyze(body, foods):
     items = []
     for suggestion in proposed.items:
         food = catalog.get(suggestion.food_id)
-        items.append({**suggestion.model_dump(), 'food_id': food['id'] if food else None,
+        warnings = []
+        if food:
+            label = suggestion.label
+            raw = re.search(r'生重|生肉|未煮|未熟|生米|[（(]生[）)]', label)
+            cooked = re.search(r'熟重|煮熟|蒸熟|炒熟|熟肉|熟米|[（(]熟[）)]', label)
+            if (raw and food['state'] == 'cooked') or (cooked and food['state'] == 'raw'):
+                warnings.append('生熟描述与食物库不一致，请重新选择并核对克重。')
+                food = None
+        if not food and not warnings:
+            warnings.append('未找到可靠匹配，请手动选取。')
+        if food and any(item['food_id'] == food['id'] for item in items):
+            warnings.append('可能与前面的食物重复，请核对是否为另一份。')
+        items.append({**suggestion.model_dump(), 'warnings': warnings, 'food_id': food['id'] if food else None,
                       'catalog_name': food['name'] if food else None})
     return {'status': 'needs_review' if items else 'insufficient_evidence', 'items': items,
             'message': '请核对食物、生熟状态和实际可食克重。' if items else '照片未提供足够依据，请手动选择食物。'}

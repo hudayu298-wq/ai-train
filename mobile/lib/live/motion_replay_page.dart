@@ -62,7 +62,7 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
               .length /
           cycles.length,
       'return': median([
-        for (final e in cycles) (e['timestamp_ms'] - e['bottom_ms']) / 1000,
+        for (final e in cycles) (e['timestamp_ms'] - e['low_exit_ms']) / 1000,
       ]),
       'time': median([
         for (final e in cycles) (e['timestamp_ms'] - e['started_ms']) / 1000,
@@ -419,6 +419,13 @@ class _MotionReplayPageState extends State<MotionReplayPage> {
                     repNumber: v['rep_number'],
                     startedMs: v['started_ms'],
                     bottomMs: v['bottom_ms'],
+                    lowStartMs: v['low_start_ms'],
+                    lowExitMs: v['low_exit_ms'],
+                    pairedSamples: v['paired_samples'] ?? 0,
+                    sideGap: v['median_side_gap_2d'],
+                    tempoChange: v['tempo_change'] == true,
+                    checkSides: v['check_sides'] == true,
+                    rangeChange: v['range_change'] == true,
                     minAngle: v['min_angle_2d'],
                     maxAngle: v['max_angle_2d'],
                     minVisibility: v['min_landmark_visibility'],

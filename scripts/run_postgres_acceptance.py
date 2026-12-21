@@ -22,32 +22,59 @@ from uuid import uuid4
 ROOT=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT))
 from scripts.setup_postgres_audit import VERSION,setup
+from scripts.cloud_workspace import environment as isolated_environment
 import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
 
-def run(test_scope='all'):
-    binary=ROOT/'.tools/postgres-audit'/VERSION/'pgsql/bin'
-    if not (binary/'postgres.exe').is_file():binary=setup()
+def postgres_tools(bin_dir):
+    if bin_dir is None:
+        if os.name != 'nt':
+            raise ValueError('Supply --pg-bin pointing to a local PostgreSQL 16 bin directory')
+        bin_dir = ROOT/'.tools/postgres-audit'/VERSION/'pgsql/bin'
+        if not (bin_dir/'postgres.exe').is_file():
+            bin_dir = setup()
+    binary = Path(bin_dir).resolve(strict=True)
+    tools = {}
+    version = None
+    for name in ('postgres', 'pg_ctl', 'initdb', 'pg_dump', 'pg_restore'):
+        path = binary / (name + ('.exe' if os.name == 'nt' else ''))
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise ValueError('Missing PostgreSQL tool: ' + name)
+        output = subprocess.check_output([str(path), '--version'], text=True, timeout=10)
+        match = re.search(r'PostgreSQL\) (16\.\d+)\b', output)
+        if not match or (version and match[1] != version):
+            raise ValueError('Require matching PostgreSQL 16 tools')
+        version = match[1]
+        tools[name] = path
+    return binary, tools, version
+
+
+def run(test_scope='all', bin_dir=None):
+    if not __debug__:
+        raise RuntimeError('Acceptance requires Python assertions enabled')
+    binary, tools, version = postgres_tools(bin_dir)
     identifier=uuid4().hex
     folder=(ROOT/'.tools/postgres-acceptance'/identifier).resolve()
     if not folder.is_relative_to((ROOT/'.tools/postgres-acceptance').resolve()):raise RuntimeError('Unexpected workspace')
-    folder.mkdir(parents=True)
-    identity=os.environ.get('USERDOMAIN','')+'\\'+getpass.getuser()
-    subprocess.run(['icacls',str(folder),'/inheritance:r','/grant:r',identity+':(OI)(CI)F'],check=True,capture_output=True)
+    folder.mkdir(mode=0o700, parents=True)
+    if os.name == 'nt':
+        identity=os.environ.get('USERDOMAIN','')+'\\'+getpass.getuser()
+        subprocess.run(['icacls',str(folder),'/inheritance:r','/grant:r',identity+':(OI)(CI)F'],check=True,capture_output=True)
     data=folder/'cluster'
     passwords={key:secrets.token_urlsafe(36) for key in ('bootstrap','owner','app')}
     owner='audit_owner_'+identifier[:8];app='audit_app_'+identifier[:8]
     database='lianban_audit_'+identifier
     nonce=secrets.token_hex(24)
     with socket.socket() as probe:probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
-    environment={**os.environ,'APP_ENV':'test','DATABASE_URL':'','FIT_DATA_DIR':str(folder/'app-data'),
+    base = {k: v for k, v in isolated_environment(test=True).items() if not k.startswith('PG')}
+    environment={**base,'APP_ENV':'test','DATABASE_URL':'','FIT_DATA_DIR':str(folder/'app-data'),
         'KNOWLEDGE_RETRIEVAL_MODE':'bm25','AGENT_ROUTING_MODE':'rules','AGENT_DECISION_PROVIDER':'local',
         'AUTH_SECRET':secrets.token_urlsafe(48),'DISPOSABLE_POSTGRES_NONCE':nonce,'PYTHONUTF8':'1',
-        'REDIS_URL':'redis://127.0.0.1:6379/15','REDIS_CACHE_NAMESPACE':'pg-audit-'+identifier}
+        'REDIS_URL':'', 'REDIS_CACHE_ENABLED':'false','REDIS_CACHE_NAMESPACE':'pg-audit-'+identifier}
     redactions=[*passwords.values(),environment['AUTH_SECRET']]
-    report={'run_id':identifier,'version':VERSION,'port':port,'listen':'127.0.0.1',
+    report={'run_id':identifier,'version':version,'test_scope':test_scope,'port':port,'listen':'127.0.0.1',
         'scope':'synthetic disposable local cluster; no production URL accepted','checks':{},'started_at':datetime.now(timezone.utc).isoformat()}
     source_paths=sorted((ROOT/'backend').rglob('*.py'))+[Path(__file__).resolve(),ROOT/'scripts/backup_data.py']
     def source_hash():
@@ -61,7 +88,7 @@ def run(test_scope='all'):
         # that child's pipe EOF for the entire lifetime of the test cluster.
         with log.open('wb') as stream:
             result=subprocess.run([str(a) for a in args],cwd=ROOT,env=env or environment,
-                stdout=stream,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW,
+                stdout=stream,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 timeout=1800 if label=='pytest' else 120)
         output=log.read_bytes().decode('utf-8',errors='replace')
         for value in redactions:output=output.replace(value,'[redacted]')
@@ -107,22 +134,24 @@ def run(test_scope='all'):
             return result
     def dump(name,label):
         target=folder/(label+'.dump')
-        command([binary/'pg_dump.exe','-h','127.0.0.1','-p',port,'-U',owner,'-d',name,'-Fc','--no-owner','--no-acl','-f',target],
+        command([tools['pg_dump'],'-h','127.0.0.1','-p',port,'-U',owner,'-d',name,'-Fc','--no-owner','--no-acl','-f',target],
             env={**environment,'PGPASSWORD':passwords['owner']},label=label)
         return target
     def restore(name,backup,label):
         create_database(name)
-        command([binary/'pg_restore.exe','-h','127.0.0.1','-p',port,'-U',owner,'-d',name,'--no-owner','--no-acl','--exit-on-error',backup],
+        command([tools['pg_restore'],'-h','127.0.0.1','-p',port,'-U',owner,'-d',name,'--no-owner','--no-acl','--exit-on-error',backup],
             env={**environment,'PGPASSWORD':passwords['owner']},label=label)
     try:
         pwfile=folder/'init-password'
         pwfile.write_text(passwords['bootstrap']+'\n',encoding='utf-8')
-        command([binary/'initdb.exe','-D',data,'-U','audit_bootstrap','--encoding=UTF8','--locale=C',
+        command([tools['initdb'],'-D',data,'-U','audit_bootstrap','--encoding=UTF8','--locale=C',
             '--auth-host=scram-sha-256','--auth-local=scram-sha-256','--pwfile='+str(pwfile)],label='initdb')
         pwfile.unlink()
         with (data/'postgresql.conf').open('a',encoding='utf-8') as stream:
+            if os.name != 'nt':
+                stream.write("\nunix_socket_directories=''\n")
             stream.write(f"\nlisten_addresses='127.0.0.1'\nport={port}\nmax_connections=30\nshared_buffers='64MB'\nlog_statement='none'\nlog_min_error_statement='panic'\n")
-        command([binary/'pg_ctl.exe','-D',data,'-l',folder/'postgres.log','-w','-t','30','start'],label='start')
+        command([tools['pg_ctl'],'-D',data,'-l',folder/'postgres.log','-w','-t','30','start'],label='start')
         started=True
         with connect(autocommit=True) as conn:
             for name,key in ((owner,'owner'),(app,'app')):
@@ -160,9 +189,15 @@ def run(test_scope='all'):
         stage='pytest'
         if test_scope!='none':
             files=['backend','tests'] if test_scope=='all' else ['backend/test_auth.py','backend/test_privacy_lifecycle.py','backend/test_context_consent_audit.py']
+            if test_scope == 'concurrency':
+                files = ['backend/test_auth.py::test_postgres_concurrent_wechat_login_creates_one_account',
+                         'backend/test_auth.py::test_postgres_concurrent_refresh_only_one_succeeds',
+                         'backend/tests/training/test_progression_preview.py::test_parallel_decisions_have_only_one_effect']
             output=command([sys.executable,'-m','pytest',*files,'-q','--tb=short'],env={**environment,'DATABASE_URL':url(database,'app')},label='pytest')
             summary=re.findall(r'\d+ passed[^\r\n]*',output)
             report['pytest_summary']=summary[-1] if summary else 'See pytest.log'
+            if test_scope == 'concurrency':
+                assert re.search(r'\b4 passed\b', output) and 'skipped' not in output
             print(report['pytest_summary'],flush=True)
         stage='backup-restore'
         final=snapshot(database);backup=dump(database,'head-backup')
@@ -219,7 +254,7 @@ def run(test_scope='all'):
     finally:
         if started or (data/'postmaster.pid').exists():
             try:
-                command([binary/'pg_ctl.exe','-D',data,'-w','-t','20','-m','fast','stop'],label='stop')
+                command([tools['pg_ctl'],'-D',data,'-w','-t','100','-m','fast','stop'],label='stop')
                 report['cluster_stopped']=True
             except Exception:report['cluster_stopped']=False
         if (folder/'init-password').exists():(folder/'init-password').unlink()
@@ -230,13 +265,10 @@ def run(test_scope='all'):
             for value in redactions:output=output.replace(value,'[redacted]')
             output=re.sub(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+','[redacted-token]',output)
             log.write_text(output,encoding='utf-8')
-        try:
-            import redis
-            cache=redis.Redis.from_url(environment['REDIS_URL'],socket_connect_timeout=2,socket_timeout=2)
-            keys=list(cache.scan_iter(match=environment['REDIS_CACHE_NAMESPACE']+':*',count=100))
-            if keys:cache.unlink(*keys)
-            report['test_cache_namespace_cleaned']=True
-        except Exception:report['test_cache_namespace_cleaned']=False
+        report['redis_cache_enabled']=False
+        if not report.get('cluster_stopped'):
+            report['passed']=False
+            report.setdefault('failed_stage','cluster-stop')
         report['finished_at']=datetime.now(timezone.utc).isoformat()
         (folder/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
         print('Report: '+str(folder/'report.json'),flush=True)
@@ -244,5 +276,7 @@ def run(test_scope='all'):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--tests',choices=('all','privacy','none'),default='all')
-    sys.exit(run(parser.parse_args().tests))
+    parser=argparse.ArgumentParser();parser.add_argument('--tests',choices=('all','privacy','concurrency','none'),default='all')
+    parser.add_argument('--pg-bin', type=Path, help='Directory of local PostgreSQL 16 tools')
+    args=parser.parse_args()
+    sys.exit(run(args.tests, args.pg_bin))

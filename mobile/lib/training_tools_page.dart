@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'profile_setup.dart';
+import 'exercise_trends.dart';
+import 'stage_goals.dart';
+import 'training_reports.dart';
+import 'training_load.dart';
 import 'ui_components.dart';
 
 class TrainingToolsPage extends StatefulWidget {
@@ -54,6 +58,48 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
       if (mounted) {
         setState(() => busy = false);
       }
+    }
+  }
+
+  Future<void> changeGoal(Map group, {bool remove = false}) async {
+    if (busy) return;
+    final body = await showDialog<Map>(
+      context: context,
+      builder: (context) => remove
+          ? AlertDialog(
+              title: const Text('移除阶段目标？'),
+              content: Text('${setupLabel(group)}\n训练记录会保留。'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, {
+                    'series_id': group['series_id'],
+                    'revision': group['revision'],
+                  }),
+                  child: const Text('确认移除'),
+                ),
+              ],
+            )
+          : GoalEditor(group: group),
+    );
+    if (body == null || !mounted || busy) return;
+    await run(() async {
+      try {
+        await api(remove ? '/training-trends/goals/remove' : '/training-trends/goals',
+            remove ? 'POST' : 'PUT', body);
+      } catch (error) {
+        await load();
+        rethrow;
+      }
+      message = remove ? '已移除目标' : '已保存阶段目标';
+      try {
+        await load();
+      } catch (error) {
+        message = '$message，刷新失败，请重新加载。';
+      }
+    });
+    if (mounted && message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message!)));
     }
   }
 
@@ -125,6 +171,19 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
   Widget trendBody() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      OutlinedButton.icon(
+        onPressed: busy
+            ? null
+            : () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TrainingReports(request: widget.request),
+                ),
+              ),
+        icon: const Icon(Icons.calendar_month_outlined),
+        label: const Text('周报、月报与训练档案'),
+      ),
+      const SizedBox(height: 12),
       DropdownButtonFormField<int>(
         initialValue: days,
         decoration: const InputDecoration(labelText: '统计范围'),
@@ -144,6 +203,20 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
           padding: const EdgeInsets.symmetric(vertical: 14),
           child: Text('${trends!['from']} 至 ${trends!['through']}'),
         ),
+        if (trends!['goals'] is List)
+          StageGoals(
+            goals: trends!['goals'],
+            busy: busy,
+            edit: changeGoal,
+            remove: (group) => changeGoal(group, remove: true),
+          ),
+        if (trends!['load'] is Map) LoadOverview(load: trends!['load']),
+        if (trends!['exercises'] is List)
+          ExerciseTrends(
+            groups: trends!['exercises'],
+            goals: trends!['goals'] ?? const [],
+            onGoal: busy ? null : changeGoal,
+          ),
         bars('每周记录趋势', trends!['weeks'], 'key'),
         bars('按训练周期', trends!['cycles'], 'key'),
         bars('主要肌群归属', trends!['muscles'], 'name'),
@@ -162,6 +235,7 @@ class _TrainingToolsPageState extends State<TrainingToolsPage> {
         const Text('这些设置只收紧原有练伴策略；疼痛、恢复不足、器械和有效RM检查不能关闭。修改设置不会直接改训练计划。'),
         SwitchListTile(
           title: const Text('允许训练后自动进阶评估'),
+          subtitle: const Text('本版先展示建议，确认后才修改计划。'),
           value: s['enabled'],
           onChanged: busy ? null : (v) => setState(() => s['enabled'] = v),
         ),

@@ -46,7 +46,9 @@ def complete_day(workout, target_day):
 def snapshot(db):
     return hashlib.sha256(json.dumps({'privacy_revision':privacy.revision(db),'facts': coach.state(db)['facts'], 'rm': db.records('rm'),
         'strength_revision': strength_profile.state(db)['revision'],
-        'plan': active_plan(db), 'workouts': db.records('workout'), 'health': health_data.revision(db), 'settings': progression_settings.settings(db)}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        'plan': active_plan(db), 'workouts': [
+            {k: v for k, v in w.items() if k not in ('ai_review', 'plan_progression')}
+            for w in db.records('workout')], 'day': workouts.today().isoformat(), 'health': health_data.revision(db), 'settings': progression_settings.settings(db)}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 class Adjustment(BaseModel):
@@ -61,6 +63,66 @@ class Decision(BaseModel):
     model_config = ConfigDict(extra='forbid')
     summary: str = Field(min_length=1, max_length=1200)
     changes: list[Adjustment] = Field(max_length=20)
+
+
+class PreviewChoice(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    preview_id: str = Field(min_length=1, max_length=80)
+    apply: bool = Field(strict=True)
+
+
+def public_event(event_id, event):
+    return {'id': event_id, **{k: v for k, v in event.items() if not k.startswith('_')}}
+
+
+def valid_preview(db, event):
+    return (event.get('_snapshot') == snapshot(db)
+            and event['foundation_revision'] == knowledge_store.revision(db)
+            and event['knowledge_release_id'] == research_store.active(db)['id']
+            and event['prompt_version'] == coach.prompt_registry.version('progression')
+            and event['policy_version'] == periodization.POLICY_VERSION)
+
+
+def next_plan(plan, event, connection, assess_plan, facts):
+    updated = json.loads(json.dumps(plan))
+    updated.pop('id')
+    changes = {c['exercise_id']: c['after'] for c in event['changes']}
+    for day in updated['days']:
+        if day['name'] == event['training_day']:
+            for exercise in day['exercises']:
+                exercise.update(changes.get(exercise['exercise_id'], {}))
+    updated.update(source='progression', version=plan.get('version', 1) + 1,
+                   base_plan_id=plan['id'], generation_id=None, latest_change=None,
+                   note='训练目标已更新，可查看变更或撤销。')
+    updated = periodization.advance(updated) if event['advance'] else periodization.sync_current_week(updated)
+    periodization.activation_guard(updated, facts, assess_plan(updated),
+        {e['id']: e for e in library.all_entries(connection, 'exercises')})
+    return updated
+
+
+def preview_targets(plan):
+    return [{'name': day['name'], 'exercises': [
+        {k: e.get(k) for k in ('exercise_id', 'name', 'weight_kg', 'sets', 'reps', 'rest_seconds', 'target_rir')}
+        for e in day['exercises']]} for day in plan['days']]
+
+
+def finish_change(db, event_id, value, updated=None):
+    event = public_event(event_id, value)
+    event.pop('id')
+    event.pop('next_days', None)
+    if updated is not None:
+        key = str(uuid4())
+        event.update(status='applied', to_plan_id=key, created_at=datetime.now(timezone.utc).isoformat())
+        if event['advance']:
+            event['summary'] += (' 本周期已完成。' if updated.get('cycle_complete')
+                                 else f" 已进入第{updated['cycle_week']}周。")
+        updated['latest_change'] = {'id': event_id, **event}
+        db.write('plan', key, updated)
+    db.write('plan_change', event_id, event)
+    stored = db.read('workout', event['workout_id'])
+    stored['plan_progression'] = {'id': event_id, **event}
+    db.write('workout', event['workout_id'], stored)
+    return public_event(event_id, event)
 
 
 def router(connection, get_profile, get_rm, assess_plan):
@@ -95,6 +157,33 @@ def router(connection, get_profile, get_rm, assess_plan):
 
     api.add_api_route('/workouts/{workout_id}/progression', progress_service(connection, get_profile, get_rm, assess_plan), methods=['POST'])
 
+    api.add_api_route('/workouts/{workout_id}/progression/preview',
+        progress_service(connection, get_profile, get_rm, assess_plan, preview=True), methods=['POST'])
+
+    @api.post('/workouts/{workout_id}/progression/decision')
+    def decide(workout_id: str, choice: PreviewChoice):
+        event_id = 'progress-' + workout_id
+        with connection() as db:
+            db.lock_user()
+            event = db.read('plan_change', event_id)
+            if not event or not db.read('workout', workout_id):
+                raise HTTPException(404, '未找到本次训练建议')
+            if event.get('preview_id') != choice.preview_id:
+                raise HTTPException(409, '建议已更新，请重新查看')
+            if event['status'] != 'pending':
+                if event['status'] == ('applied' if choice.apply else 'declined'):
+                    return public_event(event_id, event)
+                raise HTTPException(409, '本次建议已处理，请刷新记录')
+            if not choice.apply:
+                event.update(status='declined', summary='已选择保留原计划。', changes=[], advance=False)
+                return finish_change(db, event_id, event)
+            if not valid_preview(db, event):
+                raise HTTPException(409, '计划、训练或评估依据已变化，请重新评估')
+            updated = next_plan(active_plan(db), event, connection, assess_plan, coach.state(db)['facts'])
+            if preview_targets(updated) != event['next_days']:
+                raise HTTPException(409, '实际目标与预览不一致，请重新评估')
+            return finish_change(db, event_id, event, updated)
+
     @api.post('/plans/changes/{event_id}/undo')
     def undo(event_id: str):
         with connection() as db:
@@ -115,12 +204,17 @@ def router(connection, get_profile, get_rm, assess_plan):
             db.write('plan', key, restored)
             event.update(undone_by=key, undone_at=undone_at)
             db.write('plan_change', event_id, event)
+            if event.get('workout_id'):
+                workout = db.read('workout', event['workout_id'])
+                if workout:
+                    workout['plan_progression'] = public_event(event_id, event)
+                    db.write('workout', event['workout_id'], workout)
         return {'plan_id': key, 'undone': True}
 
     return api
 
 
-def progress_service(connection, get_profile, get_rm, assess_plan):
+def progress_service(connection, get_profile, get_rm, assess_plan, *, preview=False):
     async def progress(workout_id: str):
         event_id = 'progress-' + workout_id
         with connection() as db:
@@ -128,7 +222,10 @@ def progress_service(connection, get_profile, get_rm, assess_plan):
             private_revision=privacy.revision(db)
             cached = db.read('plan_change', event_id)
             if cached:
-                return {'id': event_id, **cached}
+                if cached['status'] != 'pending' or valid_preview(db, cached):
+                    return public_event(event_id, cached)
+                if not preview:
+                    raise HTTPException(409, '旧建议已失效，请重新预览')
             workout = db.read('workout', workout_id)
             if not workout:
                 raise HTTPException(404, '训练记录不存在')
@@ -153,8 +250,12 @@ def progress_service(connection, get_profile, get_rm, assess_plan):
                 reason = '已关闭自动进阶评估，训练事实与统计照常保存。'
             if workout.get('execution_id') and plan and day_inputs(workout['plan_snapshot']['days']) != day_inputs(plan['days']):
                 reason = '开练后计划目标已改变，本次按冻结快照保存，不覆盖新安排。'
+            if workout.get('session_reduced'):
+                reason = '本次采用临时减量，实际训练已保存，原计划与周期保持不变。'
             if reason:
                 value = {'status': 'held', 'summary': reason, 'changes': [], 'workout_id': workout_id}
+                if preview:
+                    return finish_change(db, event_id, value)
                 db.write('plan_change', event_id, value)
                 return {'id': event_id, **value}
             facts = coach.state(db)['facts']
@@ -186,6 +287,7 @@ def progress_service(connection, get_profile, get_rm, assess_plan):
             foundation = knowledge_store.context(db, '渐进调整策略 持续训练 伤病风险', limit=3)
             foundation_revision = knowledge_store.revision(db)
             token = snapshot(db)
+            prompt_version = coach.prompt_registry.version('progression')
         target_ids = {e['exercise_id'] for e in target_day['exercises']}
         context = {'profile': facts, 'rm': rms, 'current_plan': periodization.compact_plan(plan),
             'workout': periodization.compact_workout(workout, target_ids),
@@ -259,50 +361,36 @@ def progress_service(connection, get_profile, get_rm, assess_plan):
             db.lock_user()
             cached = db.read('plan_change', event_id)
             if cached:
-                return {'id': event_id, **cached}
+                if cached['status'] != 'pending' or valid_preview(db, cached):
+                    return public_event(event_id, cached)
+                if not preview:
+                    raise HTTPException(409, '旧建议已失效，请重新预览')
             if snapshot(db) != token:
                 raise HTTPException(409, '画像、计划或训练记录已更新，请重新评估')
-            if knowledge_store.revision(db) != foundation_revision:
+            if (knowledge_store.revision(db) != foundation_revision
+                    or research_store.active(db)['id'] != knowledge['id']
+                    or coach.prompt_registry.version('progression') != prompt_version):
                 raise HTTPException(409, '知识版本或来源已变化，请重新评估')
             value = {'status': 'applied' if changes or cycle_advance else 'held', 'summary': decision.summary,
                 'changes': changes, 'workout_id': workout_id, 'from_plan_id': plan['id'],
                 'model': model, 'created_at': datetime.now(timezone.utc).isoformat()}
             value['knowledge_release_id'] = knowledge['id']
             value['foundation_revision'] = foundation_revision
-            value['prompt_version'] = coach.prompt_registry.version('progression')
+            value['prompt_version'] = prompt_version
             value['policy_version'] = periodization.POLICY_VERSION
-            if changes or cycle_advance:
-                updated = json.loads(json.dumps(plan))
-                updated.pop('id')
-                key = str(uuid4())
-                for day in updated['days']:
-                    if day['name'] == target_day['name']:
-                        for e in day['exercises']:
-                            delta = next((c for c in changes if c['exercise_id'] == e['exercise_id']), None)
-                            if delta:
-                                e.update(delta['after'])
-                value['to_plan_id'] = key
-                updated.update(source='progression', version=plan.get('version', 1) + 1,
-                    base_plan_id=plan['id'], generation_id=None, latest_change={'id': event_id, **value},
-                    note='AI已依据完成记录更新下一次目标；请查看本次变化，可修改或撤销。')
-                if cycle_advance:
-                    week = plan.get('cycle_week', 1)
-                    updated = periodization.advance(updated)
-                    if week < plan.get('cycle_weeks', 4):
-                        value['summary'] += f' 本周训练日已完成，进入第{week + 1}周。'
-                    else:
-                        value['summary'] += ' 整体周期已完成，请结合最新画像与力量数据生成下一周期。'
-                    updated['latest_change'] = {'id': event_id, **value}
-                else:
-                    updated = periodization.sync_current_week(updated)
-                # A future-week switch cannot bypass load and time checks.
-                periodization.activation_guard(updated, facts, assess_plan(updated),
-                    {e['id']: e for e in library.all_entries(connection, 'exercises')})
-                db.write('plan', key, updated)
-            db.write('plan_change', event_id, value)
-            stored = db.read('workout', workout_id)
-            stored['plan_progression'] = {'id': event_id, **value}
-            db.write('workout', workout_id, stored)
-        return {'id': event_id, **value}
+            value.update(training_day=target_day['name'], advance=cycle_advance,
+                evidence={'complete': current_complete, 'prior_dates': len(comparable_dates),
+                          'required_dates': preferences['min_sessions'], 'max_rpe': max_rpe,
+                          'ceiling': preferences['rpe_ceiling'], 'increase_eligible': can_increase})
+            if not changes and not cycle_advance:
+                return finish_change(db, event_id, value)
+            updated = next_plan(plan, value, connection, assess_plan, facts)
+            if preview:
+                value.update(status='pending', preview_id=str(uuid4()), _snapshot=token,
+                    next_week=updated.get('cycle_week'), cycle_complete=updated.get('cycle_complete', False),
+                    next_days=preview_targets(updated))
+                db.write('plan_change', event_id, value)
+                return public_event(event_id, value)
+            return finish_change(db, event_id, value, updated)
 
     return progress

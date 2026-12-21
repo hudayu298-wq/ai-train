@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'profile_setup.dart';
 import 'knowledge_format.dart';
+import 'knowledge_comparison.dart';
 import 'ui_components.dart';
 
 const knowledgeKinds = {
@@ -112,7 +113,8 @@ const gateNames = {
 };
 
 class KnowledgePage extends StatefulWidget {
-  const KnowledgePage({super.key, required this.request, this.admin = false});
+  const KnowledgePage({super.key, required this.request, this.admin = false, this.exerciseId, this.exerciseName});
+  final String? exerciseId, exerciseName;
   final FitnessRequest request;
   final bool admin;
   @override
@@ -122,6 +124,20 @@ class KnowledgePage extends StatefulWidget {
 class _KnowledgePageState extends State<KnowledgePage> {
   final query = TextEditingController();
   String kind = '';
+  late bool scoped = widget.exerciseId != null;
+  final selected = <String,String>{};
+
+  Future<void> compare() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => KnowledgeComparison(
+        ids: selected.keys.toList(),
+        fingerprint: result['fingerprint'],
+        request: widget.request,
+      ),
+    ));
+    if (mounted) await run();
+  }
+
   Map info = {}, result = {}, admin = {};
   bool busy = false;
   String? error;
@@ -148,11 +164,12 @@ class _KnowledgePageState extends State<KnowledgePage> {
     try {
       await task?.call();
       final term = query.text.trim();
-      final papers = kind.isEmpty && term.isNotEmpty;
+      final papers = !scoped && kind.isEmpty && term.isNotEmpty;
+      final filter = scoped ? '&exercise_id=${Uri.encodeQueryComponent(widget.exerciseId!)}' : '';
       final values = await Future.wait([
         widget.request('/knowledge', 'GET', null),
         widget.request(
-          '/knowledge/search?q=${Uri.encodeQueryComponent(term)}${kind.isEmpty ? '' : '&kind=$kind'}${papers ? '&include_research=true' : ''}',
+          '/knowledge/search?q=${Uri.encodeQueryComponent(term)}$filter${kind.isEmpty ? '' : '&kind=$kind'}${papers ? '&include_research=true' : ''}',
           'GET',
           null,
         ),
@@ -161,6 +178,7 @@ class _KnowledgePageState extends State<KnowledgePage> {
       if (!mounted) return;
       setState(() {
         info = values[0];
+        if (result['fingerprint'] != values[1]['fingerprint']) selected.clear();
         result = values[1];
         if (widget.admin) admin = values[2];
       });
@@ -175,6 +193,7 @@ class _KnowledgePageState extends State<KnowledgePage> {
     } catch (e) {
       if (mounted) {
         setState(() {
+          selected.clear();
           result = {};
           error = '$e';
         });
@@ -327,7 +346,13 @@ class _KnowledgePageState extends State<KnowledgePage> {
       subtitle: Text(
         '${knowledgeKinds[i['kind']] ?? i['kind']} · ${i['summary']}',
       ),
-      trailing: const Icon(Icons.chevron_right),
+      trailing: result['fingerprint'] is String ? IconButton(
+        tooltip: selected.containsKey(i['id']) ? '取消对照' : '加入对照',
+        icon: Icon(selected.containsKey(i['id']) ? Icons.check_box : Icons.add_box_outlined),
+        onPressed: busy || (selected.length >= 3 && !selected.containsKey(i['id'])) ? null : () => setState(() {
+          if (selected.remove(i['id']) == null) selected[i['id']] = i['title'];
+        }),
+      ) : const Icon(Icons.chevron_right),
       onTap: () => detail(i['id']),
     ),
   );
@@ -779,7 +804,7 @@ class _KnowledgePageState extends State<KnowledgePage> {
         const SizedBox(height: 16),
         AppSearchField(
           controller: query,
-          label: kind.isEmpty ? '搜索基础知识和已发布论文' : '搜索当前知识分类',
+          label: scoped ? '搜索该动作相关知识' : kind.isEmpty ? '搜索基础知识和已发布论文' : '搜索当前知识分类',
           maxLength: 400,
           onSearch: busy ? null : run,
         ),
@@ -800,6 +825,25 @@ class _KnowledgePageState extends State<KnowledgePage> {
               ),
           ],
         ),
+        if (widget.exerciseId != null)
+          FilterChip(
+            label: Text('仅看${widget.exerciseName ?? "当前动作"}'),
+            selected: scoped,
+            onSelected: busy ? null : (v) {
+              scoped = v;
+              run();
+            },
+          ),
+        if (result['fingerprint'] is String)
+          Wrap(spacing: 6, children: [
+            for (final item in selected.entries)
+              InputChip(label: Text(item.value), onDeleted: busy ? null : () => setState(() => selected.remove(item.key))),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.compare_arrows),
+              onPressed: busy || selected.length < 2 ? null : compare,
+              label: Text('对照知识（${selected.length}/3）'),
+            ),
+          ]),
         retrievalStatus(),
         ...searchResults(),
         if (!busy &&
@@ -928,13 +972,7 @@ class _KnowledgeDetailState extends State<KnowledgeDetail> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  {
-                        'source_checked': '已核对来源，未经独立专业验证',
-                        'admin_reviewed': '已完成管理员审核，未经临床验证',
-                        'product_default': '练伴产品策略 · 精确参数不等于研究统一处方',
-                        'not_graded': '尚未评定证据状态',
-                      }[item['evidence_status']] ??
-                      '证据状态待核对',
+                  evidenceLabel(item['evidence_status']),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),

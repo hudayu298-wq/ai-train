@@ -401,6 +401,7 @@ def test_workout_saved_once_and_profile_memory_uses_confirmed_sets():
     result = client.post('/api/workouts', json=payload)
     assert result.status_code == 200
     first = result.json()
+    assert first['id'] == 'workout-' + payload['request_id']  # Mobile queue receipt
     assert first['summary']['total_sets'] == 2
     assert first['summary']['total_reps'] == 14  # Not the detector's 99.
     assert first['summary']['total_volume_kg'] == 560

@@ -125,7 +125,7 @@ def invalidate(db,*,reason,domains):
         db.remove('coaching_message', row['id'])
     for row in db.records('coaching_review'):
         value={k:v for k,v in row.items() if k not in ('id','text')}
-        value.update(text='',privacy_invalidated=True)
+        value.update(text='',feedback=None,privacy_invalidated=True)
         db.write('coaching_review',row['id'],value)
     for row in db.records('memory_summary'):
         db.remove('memory_summary',row['id'])
@@ -161,7 +161,11 @@ def invalidate(db,*,reason,domains):
         value={k:deepcopy(v) for k,v in row.items() if k!='id'}
         if value.get('plan_snapshot'):value['plan_snapshot']=plan_targets(value['plan_snapshot'])
         db.write('workout_execution',row['id'],value)
-    for row in db.records('plan_change'):db.write('plan_change',row['id'],change_targets(row))
+    for row in db.records('plan_change'):
+        if row.get('status') == 'pending':
+            db.remove('plan_change', row['id'])
+        else:
+            db.write('plan_change', row['id'], change_targets(row))
     if set(domains)&{'health','nutrition'}:
         for row in db.records('nutrition_suggestion'):
             db.write('nutrition_suggestion',row['id'],{'privacy_invalidated':True,'status':'expired_privacy_changed'})

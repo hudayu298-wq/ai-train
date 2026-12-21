@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 
 import 'profile_setup.dart';
+import 'nutrition_coverage.dart';
 import 'ui_components.dart';
 import 'knowledge_format.dart';
 
 class NutritionGuidancePage extends StatefulWidget {
-  const NutritionGuidancePage({super.key, required this.request});
+  const NutritionGuidancePage({
+    super.key,
+    required this.request,
+    this.openHealth,
+  });
+  final Future<void> Function()? openHealth;
   final FitnessRequest request;
 
   @override
@@ -38,7 +44,7 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
     super.dispose();
   }
 
-  Future<void> load() async {
+  Future<void> load({bool keepDraft = false}) async {
     final results = await Future.wait([
       widget.request('/nutrition-guidance/settings', 'GET', null),
       widget.request('/nutrition-guidance/target', 'GET', null),
@@ -48,11 +54,12 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
     if (!mounted) return;
     final items = List<Map>.from(results[3]['items'] as List);
     setState(() {
-      settings = Map.from(results[0]);
+      if (!keepDraft) settings = Map.from(results[0]);
       basis = Map.from(results[1]);
       assessment = Map.from(results[2]);
       final pending = items.where((item) => item['status'] == 'pending');
       suggestion = pending.isEmpty ? null : pending.first;
+      if (keepDraft) return;
       activity.text = '${settings['activity_factor']}';
       protein.text = '${settings['protein_g_per_kg']}';
       fat.text = '${settings['fat_g_per_kg']}';
@@ -70,6 +77,25 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
       await load();
     } catch (error) {
       if (mounted) setState(() => message = '$error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> reloadEvidence({bool visitHealth = false}) async {
+    setState(() {
+      busy = true;
+      assessment = {};
+      suggestion = null;
+      basis = {};
+      message = null;
+      suggestionRequest = confirmationRequest = null;
+    });
+    try {
+      if (visitHealth) await widget.openHealth!();
+      if (mounted) await load(keepDraft: true);
+    } catch (_) {
+      if (mounted) setState(() => message = '请刷新趋势数据后再核对建议。');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -265,6 +291,21 @@ class _NutritionGuidancePageState extends State<NutritionGuidancePage> {
                     const SizedBox(height: 8),
                     for (final reason in assessment['reasons'] as List? ?? [])
                       Text('$reason'),
+                    if (assessment['coverage'] is Map)
+                      NutritionCoverage(assessment: assessment),
+                    if (widget.openHealth != null)
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => reloadEvidence(visitHealth: true),
+                        icon: const Icon(Icons.monitor_heart_outlined),
+                        label: const Text('管理授权与导入体重'),
+                      ),
+                    TextButton.icon(
+                      onPressed: busy ? null : () => reloadEvidence(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('刷新趋势数据'),
+                    ),
                     if (assessment['weight_trend'] is Map)
                       Text(
                         '体重周变化 ${assessment['weight_trend']['weekly_change_percent']}% · 平均摄入 ${assessment['mean_intake_kcal']} kcal/日',

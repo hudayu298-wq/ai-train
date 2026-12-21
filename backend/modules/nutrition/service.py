@@ -34,6 +34,26 @@ class NutritionService:
         food = db.catalog_read('foods', key) or db.read('external_food', key)
         return rules.record_meal(db, payload, food, day.isoformat())
 
+    def preview(self, body):
+        with self.connection() as db:
+            today = self.today()
+            if body.day != today:
+                raise HTTPException(422, '日期已变化，请刷新后重新核对这一餐')
+            rows = []
+            for item in body.items:
+                food = db.catalog_read('foods', item.food_id) or db.read('external_food', item.food_id)
+                if not food:
+                    raise HTTPException(422, '食物已不可用，请重新选择')
+                rows.append({'food_id': item.food_id, 'name': food['name'], 'state': food['state'],
+                             'grams': item.grams, 'nutrients': rules.nutrients_for(food, item.grams)})
+            logged = [r for r in db.records('meal') if r['day'] == today.isoformat()]
+            profiles = db.records('profile')
+            target = rules.effective_target(db, profiles[0] if profiles else None)
+            projected = rules.totals(logged + rows)
+            return {'day': today, 'items': rows, 'totals': rules.totals(rows), 'projected': projected,
+                    'target': target, 'uncertain': sum(
+                        x.portion_source not in ('weighed', 'label') for x in body.items)}
+
     def add_mixed_meal(self, meal):
         # One owner transaction. A conflict or tombstone on any item rolls back all writes.
         with self.connection() as db:

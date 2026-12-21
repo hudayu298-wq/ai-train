@@ -33,6 +33,7 @@ class FakeRedis:
 @pytest.fixture
 def redis_cache(monkeypatch,isolate_records):
     server=FakeRedis()
+    monkeypatch.setenv('REDIS_CACHE_ENABLED','true')
     monkeypatch.setenv('REDIS_URL','redis://127.0.0.1:6379/15')
     monkeypatch.setenv('REDIS_CACHE_NAMESPACE','cache-test:'+uuid4().hex)
     monkeypatch.setattr(cache,'client',lambda:server)

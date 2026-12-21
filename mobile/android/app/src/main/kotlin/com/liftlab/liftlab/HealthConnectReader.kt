@@ -15,6 +15,7 @@ import android.health.connect.datatypes.Metadata
 import android.health.connect.datatypes.Record
 import android.health.connect.datatypes.RestingHeartRateRecord
 import android.health.connect.datatypes.SleepSessionRecord
+import android.health.connect.datatypes.WeightRecord
 import android.os.OutcomeReceiver
 import java.time.Duration
 import java.time.Instant
@@ -23,7 +24,9 @@ import java.time.Instant
 internal object HealthConnectReader {
     private const val PAGE_SIZE = 250
     private const val MAX_PAGES = 8
-    val permissions = listOf(
+    val recoveryMetrics = setOf("sleep_hours", "resting_hr_bpm", "hrv_rmssd_ms")
+    val weightPermission = HealthPermissions.READ_WEIGHT
+    val recoveryPermissions = listOf(
         HealthPermissions.READ_SLEEP,
         HealthPermissions.READ_RESTING_HEART_RATE,
         HealthPermissions.READ_HEART_RATE_VARIABILITY,
@@ -41,13 +44,16 @@ internal object HealthConnectReader {
     fun available(context: Context): Boolean =
         context.getSystemService(HealthConnectManager::class.java) != null
 
-    fun read(context: Context, metrics: Set<String>? = null, done: (List<Map<String, Any>>?, String?) -> Unit) {
+    fun read(context: Context, metrics: Set<String>, done: (List<Map<String, Any>>?, String?) -> Unit) {
         val manager = context.getSystemService(HealthConnectManager::class.java)
         if (manager == null) {
             done(null, "unavailable")
             return
         }
         val sources = listOf(
+            Source(weightPermission, WeightRecord::class.java) {
+                observation("weight_kg", "kg", it.weight.inGrams / 1000.0, 20.0, 350.0, it.time, it.metadata)
+            },
             Source(HealthPermissions.READ_SLEEP, SleepSessionRecord::class.java, ::sleep),
             Source(HealthPermissions.READ_RESTING_HEART_RATE, RestingHeartRateRecord::class.java) {
                 observation("resting_hr_bpm", "bpm", it.beatsPerMinute.toDouble(), 25.0, 220.0, it.time, it.metadata)
@@ -57,11 +63,12 @@ internal object HealthConnectReader {
             },
         ).filter {
             val metric = when (it.permission) {
+                weightPermission -> "weight_kg"
                 HealthPermissions.READ_SLEEP -> "sleep_hours"
                 HealthPermissions.READ_RESTING_HEART_RATE -> "resting_hr_bpm"
                 else -> "hrv_rmssd_ms"
             }
-            (metrics == null || metric in metrics) &&
+            metric in metrics &&
                 context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED
         }
         if (sources.isEmpty()) {
@@ -138,9 +145,11 @@ internal object HealthConnectReader {
     ): Map<String, Any>? {
         if (value !in minimum..maximum || metadata.id.isBlank()) return null
         val device = metadata.device
-        val method = when (metadata.recordingMethod) {
-            Metadata.RECORDING_METHOD_MANUAL_ENTRY -> "self_report"
-            else -> if (device.type in wearables) "wearable" else "unknown"
+        val method = when {
+            metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY -> "self_report"
+            metric == "weight_kg" && device.type == Device.DEVICE_TYPE_SCALE -> "scale"
+            device.type in wearables -> "wearable"
+            else -> "unknown"
         }
         return mapOf(
             "metric" to metric, "unit" to unit, "value" to value,

@@ -52,6 +52,35 @@ void main() {
     },
   );
 
+  test('409 pauses automatic upload without changing the workout', () async {
+    var calls = 0;
+    final s = AuthSession(
+      client: MockClient((_) async {
+        calls++;
+        return http.Response('{"detail":"conflict"}', 409);
+      }),
+    );
+    await s.accept(token());
+    final key = s.workoutKey!, g = s.sessionGeneration;
+    final queue = [
+      {'request_id': 'a'},
+      {'request_id': 'b'},
+    ];
+    await s.storeWorkout(
+      key,
+      g,
+      jsonEncode({'queue': queue, 'notes': 'draft'}),
+    );
+    await s.syncWorkouts();
+    await s.syncWorkouts();
+    expect(calls, 1);
+    expect(jsonDecode((await s.readWorkout(key, g))!), {
+      'queue': queue,
+      'notes': 'draft',
+      'conflicts': ['a'],
+    });
+  });
+
   test('offline restore is restricted to cached catalog and owner', () async {
     final online = AuthSession();
     await online.accept(token());

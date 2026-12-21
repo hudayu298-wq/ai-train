@@ -55,3 +55,9 @@ python3.12 scripts/cloud_workspace.py serve --real-ai
 ## 已有环境的发布
 
 在设置→Codex云端→ai-train→编辑中设置安装脚本调用上述setup，启动技能使用本页命令，然后保存并发布。新任务使用已准备的环境；旧任务保留各自状态。发布结果、实际安装与失败记录见DEV_STATUS。签名、真实用户库和生产密钥不属于该环境快照。
+
+## 跨模块和 Web 验收
+
+- `python3.12 scripts/cloud_workspace.py test` 隔离运行 backend 和 tests，含训练日历与周报、体重导入与营养授权、人工建议与健康撤权的联调。快速复测可指定 `backend/tests/acceptance backend/tests/online_coaching tests/test_cloud_web.py tests/test_postgres_tools.py`。
+- SQLite 跳过的并发场景用[独立 PostgreSQL 验收脚本](POSTGRES_ACCEPTANCE.md)的 concurrency 模式验证。
+- Flutter 按上文构建 Web 后，在项目根目录运行 `.tools/codex-cloud/venv/bin/python scripts/check_cloud_web.py`。脚本在独立临时目录初始化 SQLite，仅绑定 127.0.0.1 自动分配的端口。检查健康接口、根路径跳转、/app/ 前缀、引导脚本和主脚本的文件内容及类型，以及未登录时私有接口的 401。退出时关闭服务。此检查不运行浏览器 JavaScript，也不验证生产反向代理。

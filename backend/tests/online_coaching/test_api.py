@@ -204,3 +204,73 @@ def test_chat_cursor_and_privacy_reset():
     assert coach.post(path, json={
         'text': '旧请求', 'request_id': '0' * 32, 'revision': revision,
     }).status_code == 409
+
+
+def test_review_feedback_owner_version_and_revocation():
+    student, learner, coach, key = setup_order(['plans'])
+    path = f'{ROOT}/orders/{key}'
+    assert coach.post(path + '/decision', json={'action': 'accept'}).status_code == 200
+    revision = coach.get(path + '/sources').json()['revision']
+    review = coach.post(path + '/reviews', json={'text': '请核对节奏', 'revision': revision}).json()
+    url = path + '/reviews/' + review['id'] + '/feedback'
+    first = {'version': 0, 'choice': 'question'}
+    assert coach.put(url, json=first).status_code == 403
+    assert other()[1].put(url, json=first).status_code == 404
+    assert learner.put(url, json={**first, 'choice': 'activate'}).status_code == 422
+    reply = learner.put(url, json=first)
+    assert reply.status_code == 200 and reply.headers['cache-control'] == 'no-store'
+    assert learner.put(url, json=first).json() == reply.json()
+    assert coach.get(ROOT + '/orders').json()[0]['reviews'][0]['feedback'] == reply.json()
+    assert learner.put(url, json={'choice': 'decline', 'version': 0}).status_code == 409
+    assert learner.put(url, json={'choice': 'consider', 'version': 1}).json()['version'] == 2
+    assert coach.get(path + '/sources').json()['revision'] == revision
+    assert learner.put(url, json=first).status_code == 409
+    assert learner.post(path + '/decision', json={'action': 'end'}).status_code == 200
+    assert learner.put(url, json=first).status_code == 403
+    assert coach.get(ROOT + '/orders').json()[0]['reviews'][0]['feedback'] is None
+
+
+def test_changed_source_masks_feedback_and_blocks_retry():
+    student, learner, coach, key = setup_order(['plans'])
+    path = f'{ROOT}/orders/{key}'
+    coach.post(path + '/decision', json={'action': 'accept'})
+    revision = coach.get(path + '/sources').json()['revision']
+    review = coach.post(path + '/reviews', json={'text': '核对次数', 'revision': revision}).json()
+    url = path + '/reviews/' + review['id'] + '/feedback'
+    body = {'choice': 'question', 'version': 0}
+    assert learner.put(url, json=body).status_code == 200
+    token = module.database.owner_context.set(student)
+    try:
+        with module.connection() as db:
+            db.write('plan', 'changed', {'name': '新计划', 'days': []})
+    finally:
+        module.database.owner_context.reset(token)
+    assert learner.put(url, json=body).status_code == 409
+    item = coach.get(ROOT + '/orders').json()[0]['reviews'][0]
+    assert not item['valid'] and item['feedback'] is None
+
+
+def test_health_revocation_invalidates_feedback_via_public_routes():
+    student, learner, coach, key = setup_order(['analysis'])
+    path = f'{ROOT}/orders/{key}'
+    consent = '/api/health-data/settings'
+    assert learner.put(consent, json={'storage_enabled': True}).status_code == 200
+    assert coach.post(path + '/decision', json={'action': 'accept'}).status_code == 200
+    source = coach.get(path + '/sources').json()
+    assert 'plans' not in source and 'videos' not in source
+    review = coach.post(path + '/reviews', json={'text': '核对训练记录', 'revision': source['revision']}).json()
+    url = path + '/reviews/' + review['id'] + '/feedback'
+    body = {'choice': 'question', 'version': 0}
+    assert learner.put(url, json=body).status_code == 200
+    assert learner.put(consent, json={'storage_enabled': False}).status_code == 200
+    assert learner.put(url, json=body).status_code == 409
+    for viewer in (learner, coach):
+        item = viewer.get(ROOT + '/orders').json()[0]['reviews'][0]
+        assert not item['valid'] and item['feedback'] is None and '核对训练记录' not in item['text']
+    token = module.database.owner_context.set(student)
+    try:
+        with module.connection() as db:
+            stored = db.read('coaching_review', review['id'])
+            assert stored['privacy_invalidated'] and not stored['text'] and not stored.get('feedback')
+    finally:
+        module.database.owner_context.reset(token)

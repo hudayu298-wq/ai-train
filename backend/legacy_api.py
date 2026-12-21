@@ -18,6 +18,7 @@ except ImportError:
     import memory, training_program, plan_generation, plan_candidates
 try:
     from . import ai_planner, library, movement_analysis, coach, reminders, workouts, database, auth, progression, health_data, agent, research
+    from .services.entity_mentions import mentions
     from .services import research_store, knowledge_store,privacy
     from . import periodization
     from . import nutrition_guidance, mobility, strength_profile
@@ -36,6 +37,7 @@ except ImportError:
     import health_data
     import agent
     import research
+    from services.entity_mentions import mentions
     from services import research_store, knowledge_store,privacy
     import periodization
     import nutrition_guidance, mobility
@@ -704,8 +706,7 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
     needs_exercises = wanted('exercise_catalog') or wanted('related_exercise_details') or (
         wanted('recalled_memory') and wanted('training_memory'))
     exercises = exercise_entries() if needs_exercises else []
-    related = [e for e in exercises if any(term and term in message for term in
-               [e['name'], *e.get('aliases', [])])]
+    related = mentions(message, exercises)
     with connection() as db:
         reminder_settings = reminders.preferences(db)
         knowledge = research_store.active(db)

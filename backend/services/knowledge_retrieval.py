@@ -20,7 +20,9 @@ except ImportError:
     import database as d
     from services import research_store as store,retrieval_inference as neural
 
-POLICY={'version':'hybrid-retrieval-20261028-v3','candidate_items':16,'rrf_k':60,'min_rerank_score':0.08,
+from .entity_mentions import mentions
+
+POLICY={'version':'hybrid-retrieval-v4','candidate_items':16,'rrf_k':60,'min_rerank_score':0.08,
     'rerank_fusion':'equal_rrf_query_relevance_gate',
     'question_facets':{'max_parts':3,'minimum_chars':6,'dense_evidence_per_part':2},
     'max_chunk_chars':400,'query_max_chars':400,'default_mode':'hybrid_rerank'}
@@ -28,7 +30,7 @@ _INDEX_LOCK=RLock()
 
 
 def fingerprint():
-    paths=[Path(__file__),Path(neural.__file__),Path(__file__).with_name('knowledge_store.py')]
+    paths=[Path(__file__),Path(__file__).with_name('entity_mentions.py'),Path(neural.__file__),Path(__file__).with_name('knowledge_store.py')]
     return store.fingerprint({'policy':POLICY,'models':neural.MANIFEST,
         'source_hashes':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}})
 
@@ -221,7 +223,7 @@ def rank(db,bundle,allowed,query,*,mode=None,limit=6):
         entry=parents.setdefault(item_id,{'id':item_id,'score':score,'passages':[]})
         if len(entry['passages'])<2:
             entry['passages'].append(documents[i])
-    exact={i for i,item in allowed.items() if any(len(a)>1 and a.lower() in query.lower() for a in [item['title'],*item['aliases']])}
+    exact={item['id'] for item in mentions(query, list(allowed.values()), 'title')}
     for key in exact:
         if key in parents:
             parents[key]['score']+=.04 if mode in ('hybrid','hybrid_rerank') else 2
@@ -240,7 +242,7 @@ def rank(db,bundle,allowed,query,*,mode=None,limit=6):
             relevance=neural.rerank(query,passages)
             for part in facets:
                 relevance=[max(a,b) for a,b in zip(relevance,neural.rerank(part,passages),strict=True)]
-            candidates=fuse_rerank(candidates,relevance,exact)
+            candidates=fuse_rerank(candidates,relevance,exact.intersection(e['id'] for e in candidates))
             diagnostic['reranker_model']=neural.MANIFEST['reranker']['id']
         except (ImportError,OSError,ValueError,RuntimeError) as exc:
             diagnostic.update(effective_mode='hybrid',fallback_reason='reranker_'+type(exc).__name__)

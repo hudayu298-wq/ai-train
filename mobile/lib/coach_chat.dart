@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'coach_avatar.dart';
+import 'coach_guidance.dart';
 import 'coaches/coach_pet.dart';
 import 'coaches/coach_persona.dart';
 import 'ui_components.dart';
@@ -16,6 +17,8 @@ class CoachChat extends StatefulWidget {
     required this.request,
     required this.onProfileChanged,
     this.refreshToken = 0,
+    this.guidanceToken,
+    this.openArea,
     this.coachName = '阿衡',
     this.coachId = 'steady',
     this.onChooseCoach,
@@ -25,6 +28,8 @@ class CoachChat extends StatefulWidget {
   final Future<dynamic> Function(String, String, Object?) request;
   final Future<void> Function() onProfileChanged;
   final int refreshToken;
+  final int? guidanceToken;
+  final ValueChanged<GuidanceArea>? openArea;
   final String coachName;
   final String coachId;
   final VoidCallback? onChooseCoach;
@@ -193,6 +198,33 @@ class _CoachChatState extends State<CoachChat> {
     if (reloadAfterSend && !suspended) {
       reloadAfterSend = false;
       unawaited(load());
+    }
+  }
+
+  Future<void> handleGuidance(GuidanceResult result) async {
+    if (result.area != null) {
+      widget.openArea?.call(result.area!);
+    } else if (result.question != null) {
+      if (composer.text.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已保留原输入，请先处理现有草稿。')),
+        );
+        return;
+      }
+      composer.value = TextEditingValue(
+        text: result.question!,
+        selection: TextSelection.collapsed(offset: result.question!.length),
+      );
+      composerFocus.requestFocus();
+    } else if (result.summary != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.summary!)),
+      );
+      try {
+        await widget.onProfileChanged();
+      } catch (_) {
+        if (mounted) setState(() => error = '操作已生效，资料刷新失败，请重新加载。');
+      }
     }
   }
 
@@ -852,6 +884,13 @@ class _CoachChatState extends State<CoachChat> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      if (widget.guidanceToken != null && !suspended && !sending &&
+          MediaQuery.viewInsetsOf(context).bottom == 0)
+        GuidancePrompt(
+          key: ValueKey(widget.guidanceToken),
+          request: widget.request,
+          onResult: handleGuidance,
+        ),
       Expanded(
         child: LayoutBuilder(
           builder: (context, box) {

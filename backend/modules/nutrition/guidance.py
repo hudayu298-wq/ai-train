@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from statistics import mean, median
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 try:
@@ -54,7 +54,7 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
 
 
-def calibration(db):
+def calibration(db, *, detail=False):
     """Evaluate past ended days only; never interprets absent meals as zero intake."""
     user = profile(db)
     config = nutrition.settings(db)
@@ -91,18 +91,18 @@ def calibration(db):
     meals = [r for r in db.records('meal') if r.get('day') in dates]
     day_intake = {}
     complete = 0
-    portions_ok = True
+    uncertain_days = set()
     for day in dates:
         items = [r for r in meals if r['day'] == day]
         if diaries[day] and diaries[day].get('status') == 'complete' and items:
             complete += 1
             day_intake[day] = nutrition.totals(items)['kcal']
         if any(not r.get('portion_confirmed', True) or r.get('portion_source') not in ('weighed', 'label') for r in items):
-            portions_ok = False
+            uncertain_days.add(day)
     result['complete_diet_days'] = complete
     if complete != 14:
         result['reasons'].append(f'需要连续14个已结束且确认完整、有食物记录的饮食日，当前{complete}天')
-    if not portions_ok:
+    if uncertain_days:
         result['reasons'].append('窗口内食物份量需称重或按标签确认；估算份量不足以支持自动校准')
 
     # Select one comparable source; never merge device/source/conditions or sum energy.
@@ -121,6 +121,15 @@ def calibration(db):
     second = [values[day] for day in dates[7:] if day in values]
     result['weight_days'] = {'first_week': len(first), 'second_week': len(second)}
     result['weight_source'] = dict(zip(('provider', 'device', 'method', 'conditions', 'source_app'), source)) if source else None
+    if detail:
+        # Device and diary details are for the owner view, never persisted in a suggestion.
+        result['coverage'] = {
+            'other_source_days': len({d for group in groups.values() for d in group} - set(daily)),
+            'days': [{'day': day, 'complete': day in day_intake,
+                      'uncertain': day in uncertain_days, 'samples': len(daily.get(day, [])),
+                      'weight_kg': round(values[day], 2) if day in values else None}
+                     for day in dates],
+        }
     if len(first) < 5 or len(second) < 5:
         result['reasons'].append('同一来源和测量条件的体重每周至少5天，重复称重按日中位数计一次')
     if result['reasons']:
@@ -238,9 +247,10 @@ def router(connection):
             return nutrition.effective_explanation(db, profile(db))
 
     @api.get('/calibration')
-    def get_calibration():
+    def get_calibration(response: Response):
+        response.headers['Cache-Control'] = 'no-store'
         with connection() as db:
-            return calibration(db)
+            return calibration(db, detail=True)
 
     @api.get('/suggestions')
     def get_suggestions():

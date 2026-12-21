@@ -1,5 +1,6 @@
 """Legacy single-exercise records. Full sessions remain owned by workouts."""
 from datetime import date
+from . import schedule, guidance
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
@@ -25,6 +26,9 @@ class Training(BaseModel):
 
 def router(connection, require_weighted):
     api = APIRouter(prefix='/api/training')
+
+    schedule.attach(api, connection)
+    guidance.attach(api, connection)
 
     @api.post('')
     def add_training(training: Training):

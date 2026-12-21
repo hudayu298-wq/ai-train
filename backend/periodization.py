@@ -275,13 +275,17 @@ def workout_cycle_id(workout):
     return snapshot.get('cycle_id') or workout.get('plan_id') or snapshot.get('id')
 
 
+def current_week_records(value, history):
+    related = [w for w in history if workout_cycle_id(w) == value['cycle_id']]
+    return [w for w in related if (w.get('plan_snapshot') or {}).get('cycle_week', 1) == value['cycle_week']
+               and (w.get('plan_snapshot') or {}).get('week_attempt', 1) == value['week_attempt']
+               and w['day'] >= value['week_started_on']]
+
+
 def status(plan, history, today=None, facts=None):
     today = today or workouts.today()
     value = normalized(plan)
-    related = [w for w in history if workout_cycle_id(w) == value['cycle_id']]
-    current = [w for w in related if (w.get('plan_snapshot') or {}).get('cycle_week', 1) == value['cycle_week']
-               and (w.get('plan_snapshot') or {}).get('week_attempt', 1) == value['week_attempt']
-               and w['day'] >= value['week_started_on']]
+    current = current_week_records(value, history)
     done = {w.get('plan_day') for w in current if any(d['name'] == w.get('plan_day') and completed(w, d)
         for d in (w.get('plan_snapshot') or {}).get('days', []))}
     pending = [d['name'] for d in value['days'] if d['name'] not in done]
@@ -338,10 +342,28 @@ def advance(plan, *, today=None):
     return value
 
 
+def project_cycle(plan, action, today):
+    """Preview and commit use the same target transformation."""
+    if action == 'advance_week':
+        return advance(plan, today=today)
+    value = normalized(plan)
+    if action == 'deload_week':
+        for day in value['days']:
+            for exercise in day['exercises']:
+                exercise['sets'] = max(1, math.floor(exercise['sets'] * POLICY['deload_set_fraction']))
+        value = sync_current_week(value)
+    value['week_started_on'] = today.isoformat()
+    value['week_attempt'] += 1
+    value['cycle_reviewed_on'] = today.isoformat()
+    return value
+
+
 class CycleAction(BaseModel):
     model_config = ConfigDict(extra='forbid')
     request_id: str = Field(min_length=8, max_length=80, pattern=r'^[a-zA-Z0-9_-]+$')
     base_plan_id: str = Field(min_length=1, max_length=100)
+    guidance_revision: str | None = Field(default=None, pattern='^[0-9a-f]{64}$')
+    include_checkin: bool = False
     action: Literal['repeat_week', 'deload_week', 'advance_week']
 
 
@@ -365,7 +387,7 @@ def router(connection, get_profile, get_rm, assess_plan):
         except ImportError:
             from progression import active_plan
         event_id = 'cycle-' + body.request_id
-        fingerprint = hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps(body.model_dump(exclude_defaults=True), sort_keys=True).encode()).hexdigest()
         with connection() as db:
             db.lock_user()
             cached = db.read('plan_change', event_id)
@@ -376,6 +398,14 @@ def router(connection, get_profile, get_rm, assess_plan):
             plan = active_plan(db)
             if not plan or plan['id'] != body.base_plan_id:
                 raise HTTPException(409, '当前计划已变化，请刷新后重试')
+            if body.guidance_revision:
+                try:
+                    from .modules.training.guidance import review
+                except ImportError:
+                    from modules.training.guidance import review
+                current = review(db, body.include_checkin)
+                if current.get('revision') != body.guidance_revision or current.get('action') != body.action:
+                    raise HTTPException(409, '建议依据已变化，请重新查看调整预览')
             value = normalized(plan)
             state = status(value, workouts.history(db), facts=coach.state(db)['facts'])
             if value['cycle_complete']:
@@ -383,21 +413,15 @@ def router(connection, get_profile, get_rm, assess_plan):
             if body.action == 'advance_week':
                 if not state['ready_to_advance']:
                     raise HTTPException(422, '仍有未完成训练或恢复待复核，不能跳周')
-                value = advance(value)
+                value = project_cycle(value, body.action, workouts.today())
                 activation_guard(value, coach.state(db)['facts'], assess_plan(value),
                     {e['id']: e for e in library.all_entries(connection, 'exercises')})
-                summary = '已按已完成记录切换下一周实际目标。'
+                summary = '已完成本周期。' if value['cycle_complete'] else '已按已完成记录切换下一周实际目标。'
             else:
                 if body.action == 'deload_week':
                     if not state['deload_suggested'] and coach.state(db)['facts'].get('recovery_status') != 'poor':
                         raise HTTPException(422, '暂无减量依据，可保留当前目标重复本周')
-                    for day in value['days']:
-                        for exercise in day['exercises']:
-                            exercise['sets'] = max(1, math.floor(exercise['sets'] * POLICY['deload_set_fraction']))
-                    value = sync_current_week(value)
-                value['week_started_on'] = workouts.today().isoformat()
-                value['week_attempt'] = value.get('week_attempt', 1) + 1
-                value['cycle_reviewed_on'] = workouts.today().isoformat()
+                value = project_cycle(value, body.action, workouts.today())
                 summary = '已确认降低本周组数并重新开始，暂停引起不适的动作。' if body.action == 'deload_week' else '已保留本周目标并重新开始，不补课叠加训练量。'
             key = str(uuid4())
             event = {'status': 'applied', 'summary': summary, 'changes': [], 'from_plan_id': plan['id'], 'to_plan_id': key,
