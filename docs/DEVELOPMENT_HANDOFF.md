@@ -4,16 +4,25 @@
 
 ## 1. 应怎样打开新窗口
 
-在Codex中为现有项目`D:\ai-train`打开一个 **Local** 会话，并停止旧窗口的并发代码修改；手机使用已保存的ai-train Codex Cloud环境。2026-11-30模块重构及Cloud脚本已推送main，新会话仍需检查实际HEAD与修改；新worktree不会自动携带未提交文件。
+本地在 `D:\ai-train` 打开 Local 会话，云端使用已保存的 ai-train 环境和实际仓库根目录。切换前先完成上一端的交接，未提交文件不会随 Git 同步。
 
-先读根目录`AGENTS.md`和[模块地图](MODULE_MAP.md)，再读任务所属模块的AGENTS、需求和代码。整体进度才读DEV_STATUS，历史验收按需读history；不要求每次通读README、PRD及架构。
+在仓库根目录检查本地修改和远端最新提交。下例以默认目标分支 `main` 为例。
 
-```powershell
-Set-Location D:\ai-train
+```sh
 git status --short
 git branch --show-current
-git log -1 --oneline
+git fetch origin
+git log -1 --oneline --name-only origin/main
+git rev-list --left-right --count HEAD...origin/main
 ```
+
+按[接手指南](../AGENTS.md)核对分支和差异。当前在目标分支且可安全快进时执行 `git merge --ff-only origin/main`。分叉时先保留双方改动并核对差异。从最新提交读取[开发状态](DEV_STATUS.md)末尾、[待办](OPEN_ITEMS.md)和[模块地图](MODULE_MAP.md)，再定位本轮任务。
+
+### 每轮工作结束时
+
+1. 在开发状态末尾追加日期、工作环境、完成内容、实际验证与未验证项、遗留问题和下一步。待办有变化时同步任务编号和状态。
+2. 检查暂存差异，只提交本轮成果和交接记录。推送前再次获取远端，有新提交先整合并复验。按用户长期要求推送到目标分支，默认 `main`，禁止强推。
+3. 用 `git rev-parse HEAD` 和 `git ls-remote origin refs/heads/main` 核对提交号，再检查工作区。向用户报告分支、提交号和未同步内容。推送失败保留本地提交并说明阻塞原因。无改动不做空提交。
 
 发现工作区与DEV_STATUS不一致，先核实新变化，不清理或覆盖现有文件。`.tools`、本地数据、模型、SDK、凭据和APK是机器环境，不会随Git克隆自动出现。
 
@@ -117,6 +126,6 @@ $env:ANDROID_HOME='D:\ai-train\.tools\android-sdk'
 
 ## 6. 可直接粘贴到新会话的开场信息
 
-> 继续练伴开发。Local工作区为D:\ai-train，Codex Cloud从GitHub main接续，先读AGENTS.md并核对git status/branch，再按docs/MODULE_MAP.md定位目标模块及测试；只读取任务必要的需求和专项资料。当前代码0.5.1，装配/营养模块重构与Cloud安装脚本已于2026-11-30推送，不清理已有修改。入口为app.py→bootstrap.py，已迁移营养业务位于modules/nutrition，其余暂在legacy_api及既有模块。Cloud安装/测试用scripts/cloud_workspace.py，环境边界见CODEX_CLOUD。上线状态与历史证据按需查DEV_STATUS，不能把开发环境或旧测试当作生产回执。凭据不输出，APK默认只保存，不自动安装。
+> 继续练伴开发。先按 AGENTS.md 同步目标分支，核对 docs/DEV_STATUS.md 最新记录和 docs/OPEN_ITEMS.md，再按 docs/MODULE_MAP.md 定位任务。保留已有修改。收尾时更新进度和相关待办，将本轮成果一并提交、推送，核对远端并报告提交号。
 
-上述文字提供上下文，不代表自动授权推送、云端发布或跨会话发消息；后续具体动作仍依据用户指令及已有授权。
+Git 同步不包含创建 PR、发布 Release、生产部署、安装、知识激活或向其他人发消息。
