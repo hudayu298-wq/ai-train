@@ -1,10 +1,10 @@
 # 练伴客户端 0.5.2+9 发布交接
 
-适用基线为 main 的 ef7adcf。Web 和 Android 分开交付。GitHub 后端 Release 不会替换 Web，不能用该通道发布客户端。
+第七、八阶段交付代码基线为 `main` 的 `f45c086`。请先查看[发布与验收待办](OPEN_ITEMS.md)。第七阶段 ZIP 早于本次代码，需从目标提交重新打包。Web 和 Android 分开交付。GitHub 后端 Release 不会替换 Web，不能用该通道发布客户端。
 
 ## Windows 原签名电脑
 
-以下命令从 D:\ai-train 根目录执行。先确认当前代码包含第七阶段改动，且原签名、Flutter SDK、Android SDK、JDK 17 和 Python 环境可用。保留原来的 mobile/android/key.properties，不新建证书。
+以下命令从 D:\ai-train 根目录执行。先确认当前代码包含第七、八阶段改动，且原签名、Flutter SDK、Android SDK、JDK 17 和 Python 环境可用。保留原来的 mobile/android/key.properties，不新建证书。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\build_private_apk.py
