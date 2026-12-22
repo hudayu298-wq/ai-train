@@ -13,8 +13,10 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field, ValidationError, ConfigDict, model_validator
 from typing import Literal
 try:
+    from .modules.training import coach_support
     from . import memory, training_program, plan_generation, plan_candidates
 except ImportError:
+    from modules.training import coach_support
     import memory, training_program, plan_generation, plan_candidates
 try:
     from . import ai_planner, library, movement_analysis, coach, reminders, workouts, database, auth, progression, health_data, agent, research
@@ -706,8 +708,16 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
     needs_exercises = wanted('exercise_catalog') or wanted('related_exercise_details') or (
         wanted('recalled_memory') and wanted('training_memory'))
     exercises = exercise_entries() if needs_exercises else []
-    related = mentions(message, exercises)
+    related = mentions(message, exercises, ignore_aliases=coach_support.equipment_aliases(message))
+    recall_query = message
+    followup = None
+    alternatives = None
     with connection() as db:
+        if purpose == 'chat' and not related and wanted('training_memory') and wanted('recalled_memory'):
+            followup = memory.training_followup(db, message, exercises)
+            if followup:
+                exercise, recall_query = followup
+                related = [exercise] if exercise.get('id') else []
         reminder_settings = reminders.preferences(db)
         knowledge = research_store.active(db)
         data = {
@@ -721,11 +731,13 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
         hidden = memory.hidden_workouts(blocked)
         if wanted('training_memory'):
             data['training_memory'] = workouts.model_memory(db, ignored_ids=hidden)
+            if purpose == 'chat' and wanted('related_exercise_details'):
+                alternatives = coach_support.for_chat(db, message, related, hidden)
         if wanted('recalled_memory'):
             allowed = None if sections is None else {domain for domain, key in (
                 ('training', 'training_memory'),
                 ('nutrition', 'nutrition'), ('plan', 'current_plan')) if wanted(key)}
-            data['recalled_memory'] = memory.context(db, coach.facts(db), coach.LABELS, message, related,
+            data['recalled_memory'] = memory.context(db, coach.facts(db), coach.LABELS, recall_query, related,
                 purpose=purpose, day=nutrition_today(), allowed_domains=allowed)
 
         if wanted('known_profile'):data['known_profile']=coach.facts(db)
@@ -735,6 +747,8 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
         if include_evidence:data['published_evidence']=research_store.retrieve(db,message,release=knowledge)
         if include_foundation:data['foundation_knowledge']=knowledge_store.context(db,message,limit=3)
     if wanted('nutrition'):data['nutrition']={} if 'nutrition-today' in blocked else nutrition_summary()
+    if purpose == 'chat' and wanted('nutrition') and wanted('training_memory'):
+        coach_support.link_training_day(data, message, memory.domain_range(message, nutrition_today()))
     if wanted('rm'):data['rm']=get_rm()
     if wanted('current_plan'):
         data['current_plan'] = [plan for plan in get_plans()[:1] if 'plan-' + plan['id'] not in blocked]
@@ -749,6 +763,10 @@ def coach_context(message, *, include_foundation=True, include_evidence=True, se
         data['related_exercise_details']=[{k:e.get(k) for k in
             ('id','name','joint_actions','primary_muscles','secondary_muscles','technique','content_version')}
             for e in related[:3]]
+        if alternatives:
+            data['related_exercise_details'][0]['alternatives'] = alternatives
+        if followup and related:
+            data['related_exercise_details'][0]['topic_source'] = '近期用户提到的动作，有歧义先确认'
     return data
 
 review_workout = workouts.review_service(connection, require_weighted, coach_context)

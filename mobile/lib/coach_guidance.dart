@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
 
+import 'adaptive_week.dart';
 import 'api_failure.dart';
+import 'coach_resources.dart';
 import 'profile_setup.dart';
+import 'personal_guidance.dart';
 import 'request_id.dart';
+import 'training_decisions.dart';
+import 'training_calendar.dart';
+import 'training_reports.dart';
 import 'ui_components.dart';
 
 const _path = '/training/guidance';
@@ -40,6 +46,7 @@ class GuidancePrompt extends StatefulWidget {
 
 class _GuidancePromptState extends State<GuidancePrompt> {
   Map? view;
+  bool failed = false;
   @override
   void initState() {
     super.initState();
@@ -48,14 +55,18 @@ class _GuidancePromptState extends State<GuidancePrompt> {
 
   Future<void> load() async {
     try {
-      final data = await widget.request(_path, 'GET', null);
+      if (failed) setState(() => failed = false);
+      final data = await widget.request('$_path?compact=true', 'GET', null);
       if (mounted) {
         setState(() => view = data as Map);
       }
     } catch (_) {
       // Optional prompt: a failed request must never block ordinary chat.
       if (mounted) {
-        setState(() => view = null);
+        setState(() {
+          view = null;
+          failed = true;
+        });
       }
     }
   }
@@ -63,10 +74,14 @@ class _GuidancePromptState extends State<GuidancePrompt> {
   @override
   Widget build(BuildContext context) {
     final data = view;
-    if (data == null ||
-        data['title'] == null ||
-        data['muted'] == true ||
-        data['kind'] == 'continue') {
+    if (failed) {
+      return TextButton.icon(
+        onPressed: load,
+        icon: const Icon(Icons.refresh, size: 18),
+        label: const Text('今日建议加载失败，点击重试'),
+      );
+    }
+    if (data == null || data['title'] == null || data['muted'] == true) {
       return const SizedBox.shrink();
     }
     return Material(
@@ -100,6 +115,31 @@ class _GuidancePromptState extends State<GuidancePrompt> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (data['total'] is int &&
+                  data['total'] > 0 &&
+                  data['completed'] is int)
+                Semantics(
+                  label: "本轮达标 ${data['completed']} / ${data['total']} 个训练日",
+                  excludeSemantics: true,
+                  child: SizedBox(
+                    width: 60,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          "${data['completed']}/${data['total']}",
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        LinearProgressIndicator(
+                          value: (data['completed'] / data['total'])
+                              .clamp(0.0, 1.0)
+                              .toDouble(),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               const Icon(Icons.chevron_right),
             ],
           ),
@@ -120,6 +160,7 @@ class GuidancePage extends StatefulWidget {
 class _GuidancePageState extends State<GuidancePage>
     with WidgetsBindingObserver {
   Map? view;
+  bool adaptive = false;
   bool busy = false, include = false, hidden = false;
   String? error;
   String requestId = newRequestId();
@@ -159,6 +200,7 @@ class _GuidancePageState extends State<GuidancePage>
     final seq = ++epoch;
     setState(() {
       busy = true;
+      adaptive = false;
       error = notice;
       view = null;
     });
@@ -181,6 +223,7 @@ class _GuidancePageState extends State<GuidancePage>
   String actionLabel(Map v) => switch (v['action']) {
     'repeat_week' => '保留目标，重新开始本周',
     'deload_week' => '减少组数，重新开始本周',
+    'advance_week' when adaptive => "采用调整并进入第 ${v['next_week']} 周",
     _ => v['closes'] == true ? '结束本周期' : "进入第 ${v['next_week']} 周",
   };
 
@@ -226,6 +269,7 @@ class _GuidancePageState extends State<GuidancePage>
                 'base_plan_id': v['plan_id'],
                 'action': v['action'],
                 'guidance_revision': v['revision'],
+                if (adaptive) 'adaptive': true,
                 'include_checkin': include,
               },
       );
@@ -253,7 +297,68 @@ class _GuidancePageState extends State<GuidancePage>
     }
   }
 
+  Future<void> personalize(Map personal, String action) async {
+    if (busy || hidden || include) return;
+    final seq = epoch;
+    if (action == 'tighten' || action == 'clear') {
+      final tighten = action == 'tighten';
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(tighten ? '提高进阶门槛？' : '清空全部建议反馈？'),
+          content: Text(
+            tighten
+                ? '从至少 2 个达标训练日改为 3 个，影响后续进阶建议和下周调整。当前计划不变，可在训练设置中修改。'
+                : '所有日期的采纳反馈都将删除，已确认的进阶设置和表达偏好保持不变。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tighten ? '确认调整' : '确认清空'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || ok != true || hidden || seq != epoch) return;
+    }
+    setState(() => busy = true);
+    String? message;
+    try {
+      await widget.request('$_path/personal', 'POST', {
+        'revision': personal['revision'],
+        'action': action,
+      });
+      message = action == 'tighten' ? '进阶门槛已调整为 3 个达标训练日。' : '已更新个人建议设置与反馈。';
+    } on ApiFailure catch (e) {
+      message = e.message;
+    } catch (_) {
+      message = '未能确认结果，请核对最新状态。';
+    }
+    if (!mounted || hidden || seq != epoch) return;
+    await load(notice: message);
+  }
+
+  String draft(Map v) {
+    final suffix = switch (v['personal']?['style']) {
+      'brief' => '请简明列出下一步和安全注意事项。',
+      'explain' => '请说明判断依据、不确定之处和可选步骤。',
+      _ => '',
+    };
+    return question(v) + suffix;
+  }
+
   String question(Map v) => switch (v['kind']) {
+    'followup' => switch (v['followups'][0]['topic']) {
+      'after' => '练后和第二天应如何核对疲劳、余力和恢复情况？',
+      'gap' || 'unverified' => '如果训练间隔变长，如何核对记录并安全恢复训练？',
+      'today' => '今天训练前，如何根据恢复情况选择正常训练或减少组数？',
+      'week' || 'month' => '请帮我复盘上一期训练，先核对记录范围和训练量变化。',
+      _ => '阶段目标到期或达标后，怎样判断下一步目标是否合理？',
+    },
     'pause' => '训练中如果出现不适，我应该如何判断是否需要暂停或寻求专业评估？',
     'repeat' => '如果这周有训练还没完成，如何在继续本周和重新开始之间选择？',
     'goal' => '请帮我复核阶段目标是否合适，先问我目前的目标和完成情况。',
@@ -278,12 +383,64 @@ class _GuidancePageState extends State<GuidancePage>
     ],
   );
 
-  List<Widget> content(Map v) => [
-    Text(v['title'], style: Theme.of(context).textTheme.headlineSmall),
-    Text("${v['day']} · 第 ${v['week']} 周 · 第 ${v['attempt']} 轮"),
-    const SizedBox(height: 12),
-    InfoStrip(v['advice'], warning: v['kind'] == 'pause'),
-    const SizedBox(height: 16),
+  Future<void> openFollowup(String destination) async {
+    if (destination == 'history' || destination == 'trends') {
+      Navigator.pop(
+        context,
+        GuidanceResult(
+          area: destination == 'history'
+              ? GuidanceArea.history
+              : GuidanceArea.trends,
+        ),
+      );
+      return;
+    }
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => destination == 'calendar'
+            ? TrainingCalendar(request: widget.request)
+            : TrainingReports(
+                request: widget.request,
+                initialPeriod: destination,
+                previous: true,
+              ),
+      ),
+    );
+    if (mounted && !hidden) await load();
+  }
+
+  Widget followup(Map card, Map v) {
+    final target = card['destination'] as String;
+    final label = switch (target) {
+      'history' => '查看记录',
+      'calendar' => '核对日历',
+      'trends' => '查看目标',
+      'week' => '打开上周周报',
+      _ => '打开上月月报',
+    };
+    if (v['kind'] == 'followup' &&
+        v['title'] == card['title'] &&
+        v['advice'] == card['detail']) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: busy ? null : () => openFollowup(target),
+          child: Text(label),
+        ),
+      );
+    }
+    return Card(
+      child: ListTile(
+        title: Text(card['title']),
+        subtitle: Text("${card['detail']}\n$label"),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: busy ? null : () => openFollowup(target),
+      ),
+    );
+  }
+
+  List<Widget> evidence(Map v) => [
     const SectionHeading('判断依据', icon: Icons.fact_check_outlined),
     Text("本轮达标 ${v['completed']}/${v['total']} 天 · 近 7 天独立工作组 ${v['sets']} 组"),
     if (v['change'] != null)
@@ -291,6 +448,25 @@ class _GuidancePageState extends State<GuidancePage>
         "较前 7 天变化 ${v['change']['working_sets']} 组、${v['change']['reps']} 次",
       ),
     for (final reason in v['reasons']) Text('• $reason'),
+  ];
+
+  List<Widget> content(Map v) => [
+    Text(v['title'], style: Theme.of(context).textTheme.headlineSmall),
+    Text("${v['day']} · 第 ${v['week']} 周 · 第 ${v['attempt']} 轮"),
+    const SizedBox(height: 12),
+    InfoStrip(v['advice'], warning: v['kind'] == 'pause'),
+    for (final card in v['followups'] ?? const []) followup(card, v),
+    const SizedBox(height: 16),
+    if (v['personal']?['style'] == 'brief' &&
+        ['continue', 'followup', 'steady'].contains(v['kind']))
+      ExpansionTile(
+        title: const Text('查看判断依据'),
+        tilePadding: EdgeInsets.zero,
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: evidence(v),
+      )
+    else
+      ...evidence(v),
     SwitchListTile(
       contentPadding: EdgeInsets.zero,
       title: const Text('本次参考今日恢复反馈'),
@@ -310,7 +486,18 @@ class _GuidancePageState extends State<GuidancePage>
     if (v['action'] != null) ...[
       if (v['closes'] != true) ...[
         targets('当前目标', v['before']),
-        targets('确认后目标', v['after']),
+        if (v['adaptive'] != null)
+          AdaptiveWeek(
+            data: v['adaptive'],
+            selected: adaptive,
+            onChanged: busy
+                ? null
+                : (value) => setState(() {
+                    adaptive = value;
+                    requestId = newRequestId();
+                  }),
+          ),
+        targets('确认后目标', adaptive ? v['adaptive']['after'] : v['after']),
       ],
       const SizedBox(height: 12),
       FilledButton(
@@ -345,19 +532,22 @@ class _GuidancePageState extends State<GuidancePage>
           _ => '查看训练计划',
         }),
       ),
+    if ((v['outcomes'] as List?)?.isNotEmpty ?? false)
+      AdaptiveOutcomes(entries: v['outcomes']),
+    if (!include && v['personal'] is Map)
+      PersonalGuidance(
+        data: v['personal'],
+        onChoice: busy ? null : (action) => personalize(v['personal'], action),
+      ),
     if (widget.canAsk)
       OutlinedButton.icon(
         onPressed: busy
             ? null
-            : () =>
-                  Navigator.pop(context, GuidanceResult(question: question(v))),
+            : () => Navigator.pop(context, GuidanceResult(question: draft(v))),
         icon: const Icon(Icons.edit_outlined),
         label: const Text('起草给私教的问题'),
       ),
-    if (!include &&
-        v['kind'] != 'pause' &&
-        v['kind'] != 'continue' &&
-        v['muted'] != true)
+    if (!include && v['kind'] != 'pause' && v['muted'] != true)
       TextButton(
         onPressed: busy ? null : () => submit(v, snooze: true),
         child: const Text('今天收起这条建议'),
@@ -383,6 +573,43 @@ class _GuidancePageState extends State<GuidancePage>
         if (busy) const LinearProgressIndicator(),
         if (error != null) Text(error!),
         if (view != null && view!.isEmpty) const Text('请先启用训练计划。'),
+        if (!hidden)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.timeline),
+            label: const Text('近 12 周动作复盘'),
+            onPressed: busy
+                ? null
+                : () async {
+                    final draft = await Navigator.push<String>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => TrainingDecisions(
+                          request: widget.request,
+                          canAsk: widget.canAsk,
+                        ),
+                      ),
+                    );
+                    if (context.mounted && draft != null) {
+                      Navigator.pop(context, GuidanceResult(question: draft));
+                    }
+                  },
+          ),
+        if (!hidden)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.restaurant_outlined),
+            label: const Text('训练日饮食'),
+            onPressed: busy
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CoachResources(
+                        load: (_) =>
+                            widget.request('/training/fuel', 'GET', null),
+                      ),
+                    ),
+                  ),
+          ),
         if (view != null && view!.isNotEmpty) ...content(view!),
       ],
     ),

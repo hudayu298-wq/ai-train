@@ -67,3 +67,9 @@ python3.12 scripts/cloud_workspace.py serve --real-ai
 - `python3.12 scripts/cloud_workspace.py test` 隔离运行 backend 和 tests，含训练日历与周报、体重导入与营养授权、人工建议与健康撤权的联调。快速复测可指定 `backend/tests/acceptance backend/tests/online_coaching tests/test_cloud_web.py tests/test_postgres_tools.py`。
 - SQLite 跳过的并发场景用[独立 PostgreSQL 验收脚本](POSTGRES_ACCEPTANCE.md)的 concurrency 模式验证。
 - Flutter 按上文构建 Web 后，在项目根目录运行 `.tools/codex-cloud/venv/bin/python scripts/check_cloud_web.py`。脚本在独立临时目录初始化 SQLite，仅绑定 127.0.0.1 自动分配的端口。检查健康接口、根路径跳转、/app/ 前缀、引导脚本和主脚本的文件内容及类型，以及未登录时私有接口的 401。退出时关闭服务。此检查不运行浏览器 JavaScript，也不验证生产反向代理。
+
+## 训练数据一致性复测
+
+在本轮 Web 构建后执行 `scripts/check_cloud_web.py`。脚本用一次性本机账号记录一组卧推，校验重复提交、首页摘要字段范围、训练日历、周报和月报明细、动作复盘、个人对照、练后回访与训练日饮食。反馈改选使用独立修订，查询替代动作不得改写计划。删除训练后核对各视图重算，过期操作应返回 409。退出后验证原会话不能再读取私有接口。脚本不使用生产账号，测试失败时不会输出令牌。
+
+数据断言的反例测试在 `tests/test_cloud_web.py`，包括摘要携带多余字段、重复计数、漏日、动作不符、错误营养差额与遗漏跟进。生成新 Web 包和本机 HTTP 联调不等于部署。

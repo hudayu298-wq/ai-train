@@ -55,3 +55,7 @@ $env:KNOWLEDGE_RETRIEVAL_MODE='bm25'
 ## 尚未覆盖
 
 没有安装 pgvector；0003 的无 vector 扩展分支已覆盖，JSON/NumPy精确检索不是pgvector验收。Windows本机 PG16 不能代替云端 Linux 的版本、资源、模型内存、并发/P95、生产数据规模及恢复演练。真实 LLM、80问神经检索、46问知识发布、手机端到端与云端部署不在此任务的自动化结论内。没有迁移真实用户资料或重发V2知识。
+
+## 验收时的源码一致性
+
+临时集群启动前和检查完成后各计算一次后端 Python 源码、验收脚本和备份脚本的指纹。运行中新增、删除或修改这些文件会使验收失效。报告保留 `source_sha256` 和 `final_source_sha256`。若失败阶段为 `source-integrity`，先核对代码版本，再在稳定版本上完整重跑。旧版恢复升级使用独立阶段 `legacy-restore-upgrade`，便于与应用备份工具失败区分。

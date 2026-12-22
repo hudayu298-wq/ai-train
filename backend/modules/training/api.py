@@ -1,17 +1,17 @@
 """Legacy single-exercise records. Full sessions remain owned by workouts."""
 from datetime import date
-from . import schedule, guidance
+from . import schedule, guidance, coach_support
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 try:
-    from ... import workouts
-    from ...services import privacy
+    from ... import memory, workouts
+    from ...services import knowledge_store, privacy
 except ImportError:
-    import workouts
-    from services import privacy
+    import memory, workouts
+    from services import knowledge_store, privacy
 
 
 class Training(BaseModel):
@@ -29,6 +29,18 @@ def router(connection, require_weighted):
 
     schedule.attach(api, connection)
     guidance.attach(api, connection)
+    coach_support.attach(api, connection)
+
+    @api.get('/decisions')
+    def training_decisions():
+        with connection() as db:
+            items = memory.training_decisions(db, workouts.today(), owner_review=True)
+            if items:
+                guides = knowledge_store.exercise_cards(db, {row['exercise_id'] for row in items})
+                for report in items:
+                    if report['exercise_id'] in guides:
+                        report['guide'] = guides[report['exercise_id']]
+            return {'items': items}
 
     @api.post('')
     def add_training(training: Training):

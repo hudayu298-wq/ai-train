@@ -2,12 +2,13 @@
 import re
 
 
-def mentions(query, items, title='name'):
+def mentions(query, items, title='name', *, ignore_aliases=()):
     """Prefer the specific variant within a span. Preserve ties and separate mentions."""
     text = query.casefold()
     spans = []
     for index, item in enumerate(items):
-        for term in (item[title], *item.get('aliases', [])):
+        aliases = (a for a in item.get('aliases', []) if a not in ignore_aliases)
+        for term in (item[title], *aliases):
             term = term.strip().casefold()
             if len(term) < 2 or term not in text:
                 continue

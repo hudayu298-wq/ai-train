@@ -17,8 +17,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 try:
     from . import training_program
+    from .modules.training import performance
 except ImportError:
     import training_program
+    from modules.training import performance
 
 try:
     from . import coach, workouts, library, strength_profile
@@ -260,9 +262,10 @@ def completed(workout, day):
     for target in day['exercises']:
         item = actual.get(target['exercise_id'])
         sets = [s for s in (item or {}).get('sets', []) if s.get('set_type', 'working') == 'working']
-        if not item or item.get('load_basis', 'catalog') != 'catalog' or len(sets) < target['sets']:
+        if (not item or item.get('load_basis', 'catalog') != 'catalog' or len(sets) < target['sets']
+                or performance.needs_review(workout, item)):
             return False
-        if any(s.get('assisted') or s.get('pain') or s['reps'] < target['reps'] or
+        if any(s.get('assisted') or s['reps'] < target['reps'] or
                (target['weight_kg'] is not None and s['weight_kg'] < target['weight_kg']) for s in sets[:target['sets']]):
             return False
     return True
@@ -296,10 +299,10 @@ def status(plan, history, today=None, facts=None):
     elapsed = max(0, (today - date.fromisoformat(value['week_started_on'])).days)
     discomfort = sorted({e['exercise_id'] for w in history
         if 0 <= (today - date.fromisoformat(w['day'])).days < POLICY['recent_discomfort_days']
-        for e in w['exercises'] if any(s.get('pain') for s in e['sets'])})
+        for e in w['exercises'] if performance.needs_review(w, e)})
     recent = sorted([w for w in history if 0 <= (today - date.fromisoformat(w['day'])).days < POLICY['fatigue_feedback_days']],
                     key=lambda w: w['day'], reverse=True)[:POLICY['fatigue_feedback_sessions']]
-    fatigue = any(w.get('readiness') == 'poor' or any(s['rpe'] >= POLICY['reduction_rpe_floor'] for e in w['exercises'] for s in e['sets']) for w in recent)
+    fatigue = any(w.get('readiness') == 'poor' or w.get('completion_reason') == 'fatigue' or any(s['rpe'] >= POLICY['reduction_rpe_floor'] for e in w['exercises'] for s in e['sets']) for w in recent)
     interrupted = gap >= POLICY['interruption_review_days']
     review = interrupted or bool(discomfort) or fatigue or (facts or {}).get('recovery_status') == 'poor'
     return {'policy_version': POLICY_VERSION, 'week': value['cycle_week'], 'phase': value['cycle_schedule'][value['cycle_week'] - 1]['phase'],
@@ -364,6 +367,7 @@ class CycleAction(BaseModel):
     base_plan_id: str = Field(min_length=1, max_length=100)
     guidance_revision: str | None = Field(default=None, pattern='^[0-9a-f]{64}$')
     include_checkin: bool = False
+    adaptive: bool = Field(default=False, strict=True)
     action: Literal['repeat_week', 'deload_week', 'advance_week']
 
 
@@ -398,6 +402,9 @@ def router(connection, get_profile, get_rm, assess_plan):
             plan = active_plan(db)
             if not plan or plan['id'] != body.base_plan_id:
                 raise HTTPException(409, '当前计划已变化，请刷新后重试')
+            adjustments = None
+            if body.adaptive and (body.action != 'advance_week' or not body.guidance_revision):
+                raise HTTPException(409, '先查看下周的逐动作调整方案')
             if body.guidance_revision:
                 try:
                     from .modules.training.guidance import review
@@ -406,6 +413,10 @@ def router(connection, get_profile, get_rm, assess_plan):
                 current = review(db, body.include_checkin)
                 if current.get('revision') != body.guidance_revision or current.get('action') != body.action:
                     raise HTTPException(409, '建议依据已变化，请重新查看调整预览')
+                if body.adaptive:
+                    adjustments = current.get('adaptive')
+                    if not adjustments:
+                        raise HTTPException(409, '当前没有可应用的进阶方案，请重新预览')
             value = normalized(plan)
             state = status(value, workouts.history(db), facts=coach.state(db)['facts'])
             if value['cycle_complete']:
@@ -414,6 +425,12 @@ def router(connection, get_profile, get_rm, assess_plan):
                 if not state['ready_to_advance']:
                     raise HTTPException(422, '仍有未完成训练或恢复待复核，不能跳周')
                 value = project_cycle(value, body.action, workouts.today())
+                if adjustments:
+                    try:
+                        from .modules.training import adaptive
+                    except ImportError:
+                        from modules.training import adaptive
+                    value = adaptive.apply(value, adjustments['changes'])
                 activation_guard(value, coach.state(db)['facts'], assess_plan(value),
                     {e['id']: e for e in library.all_entries(connection, 'exercises')})
                 summary = '已完成本周期。' if value['cycle_complete'] else '已按已完成记录切换下一周实际目标。'
@@ -427,9 +444,17 @@ def router(connection, get_profile, get_rm, assess_plan):
             event = {'status': 'applied', 'summary': summary, 'changes': [], 'from_plan_id': plan['id'], 'to_plan_id': key,
                 'request_fingerprint': fingerprint, 'policy_version': POLICY_VERSION,
                 'created_at': datetime.now(timezone.utc).isoformat(), 'action': body.action}
+            if adjustments:
+                event.update(changes=adjustments['changes'], adaptive_version=adjustments['version'],
+                             started_on=value['week_started_on'], summary='已确认逐动作调整，进入下一周。')
+            # Keep training dates and equipment evidence out of future plan snapshots.
+            receipt = {'id': event_id, **event}
+            if adjustments:
+                receipt['changes'] = [{k: v for k, v in row.items() if k != 'evidence'}
+                                      for row in event['changes']]
             value.pop('id', None)
             value.update(source='progression', base_plan_id=plan['id'], version=plan.get('version', 1) + 1,
-                         latest_change={'id': event_id, **event})
+                         latest_change=receipt)
             db.write('plan', key, value)
             db.write('plan_change', event_id, event)
             return {'id': event_id, **event}

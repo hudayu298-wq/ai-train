@@ -46,6 +46,21 @@ void main() {
             return {
               ...sample,
               'stats': sample,
+              'movements': [
+                {
+                  'name': '卧推',
+                  'day': '2026-01-01',
+                  'previous_day': '2025-12-25',
+                  'weight_kg': 45,
+                  'previous_kg': 40,
+                  'delta_kg': 5,
+                  'reps': 6,
+                  'rpe': 7,
+                  'previous_rpe': 8,
+                  'equipment_id': '',
+                  'pain': true,
+                },
+              ],
               'advice': '核对计划组',
               'archive': {
                 'first': '2025-07-10',
@@ -77,6 +92,9 @@ void main() {
     await tap(find.text('重试'));
     expect(paths.last, '/training-trends/report?period=week&back=0');
     expect(find.textContaining('缺少一侧记录'), findsOneWidget);
+    await tap(find.text('同次数动作对照'));
+    expect(find.textContaining('卧推 · 6 次 · +5 kg'), findsOneWidget);
+    expect(find.textContaining('不据此加重'), findsOneWidget);
     await tap(find.byTooltip('上一期'));
     expect(paths.last, endsWith('week&back=1'));
     expect(find.textContaining('当期回顾'), findsOneWidget);

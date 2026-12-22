@@ -89,6 +89,11 @@ class AgentService:
                 raise ValueError('invalid knowledge query')
             def search():
                 with self.connection() as db:
+                    if name == 'search_knowledge':
+                        eid = knowledge_store.requested_guide(context, term)
+                        if eid:
+                            return knowledge_store.retrieve(db, bundle=foundation,
+                                exercise_id=eid, kind='exercise_guide', limit=5)
                     return knowledge_store.retrieve(db, arguments.get('query', ''), bundle=foundation,
                         item_id=arguments.get('item_id') if name == 'get_knowledge_item' else None, limit=5)
             return await asyncio.to_thread(search)

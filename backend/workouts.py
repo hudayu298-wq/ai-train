@@ -9,11 +9,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 try:
-    from .modules.training import load as training_load, reports
+    from .modules.training import load as training_load, performance, reports
     from . import ai_planner, coaches
     from .services import privacy
 except ImportError:
-    from modules.training import load as training_load, reports
+    from modules.training import load as training_load, performance, reports
     import ai_planner
     import coaches
     from services import privacy
@@ -211,6 +211,8 @@ def summarize(workout, prior):
         if current['pain'] or exercise.get('discomfort_area'):
             current['pain'] = True
             advice = '本次记录有疼痛或不适。暂停引起不适的动作，不按本次表现加重；持续或明显不适时寻求专业评估。'
+        elif workout.get('completion_reason') == 'discomfort':
+            advice = '本次训练因不适结束，请先核对恢复和可训练范围，不据此加量。'
         elif current['max_rpe'] >= 9:
             advice = '本次主观用力较高。下次先确认恢复和动作控制，保留余力；先复核或减少重量/组数，不自动加重。'
         else:
@@ -252,7 +254,7 @@ def _memory(db, ignored_ids=()):
                     'last_day': w['day'], **stats(e),
                     'last_sets': e['sets'], 'weight_basis': e.get('weight_basis', ''),
                     'source_workout_id': w['id']}
-            if w in recent and stats(e)['pain']:
+            if w in recent and performance.discomfort(e):
                 discomfort.append({'day': w['day'], 'exercise_id': e['exercise_id'], 'name': e['name'],
                                     'source_workout_id': w['id']})
     return {'session_count': len(all_items), 'last_28_days': period_stats(all_items), 'training_days_last_28': len({w['day'] for w in recent}),

@@ -1,10 +1,10 @@
 """Owner-only training guidance. Never used as chat context or confirmed history."""
 from datetime import date
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import goals, load, performance, schedule
+from . import adaptive, followups, goals, load, performance, personal, schedule
 
 try:
     from ... import coach, health_data, periodization, progression, workouts
@@ -49,7 +49,7 @@ def advise(plan, state, recent, risk, pending, goal, today, records):
     if state['deload_suggested']:
         changes = state['deload_preview']
         reviewed = plan.get('cycle_reviewed_on')
-        new_effort = any(w['day'] > reviewed and (w.get('readiness') == 'poor' or any(
+        new_effort = any(w['day'] > reviewed and (w.get('readiness') == 'poor' or w.get('completion_reason') == 'fatigue' or any(
             s['rpe'] >= periodization.POLICY['reduction_rpe_floor'] for e in w['exercises'] for s in e['sets']))
             for w in records) if reviewed else True
         if (reviewed != today.isoformat() and new_effort
@@ -69,7 +69,7 @@ def advise(plan, state, recent, risk, pending, goal, today, records):
     return ('continue', '按当前节奏继续', '按训练日历安排下一次训练，记录实际组次、余力与不适。', None)
 
 
-def review(db, include_checkin=False):
+def review(db, include_checkin=False, *, personalize=False):
     plan = progression.active_plan(db)
     if not plan:
         return {}
@@ -115,6 +115,14 @@ def review(db, include_checkin=False):
         reasons.append('周期评估提示近期训练用力较高或恢复不足。')
     if state['pending_days']:
         reasons.append('未达标：' + '、'.join(state['pending_days']))
+    prior_sets = load_data['weeks'][1]['working_sets']
+    added_sets = recent['working_sets'] - prior_sets
+    volume_jump = prior_sets > 0 and added_sets >= 4 and added_sets * 2 >= prior_sets
+    if volume_jump:
+        reasons.append(f"连续两个 7 天窗口的独立工作组从 {prior_sets} 组升至 {recent['working_sets']} 组。")
+        if kind == 'continue':
+            kind, title = 'check', '核对近期训练量变化'
+            advice = '先核对漏记、训练日变化或有意增加的组数。记录增加不代表过度训练，先确认恢复再加量。'
     if kind == 'continue':
         evidence = plateau(plan, history, today)
         if evidence:
@@ -127,13 +135,33 @@ def review(db, include_checkin=False):
               'kind': kind, 'title': title, 'advice': advice, 'reasons': reasons, 'action': action,
               'checkin_used': bool(checkin), 'completed': len(plan['days']) - len(state['pending_days']),
               'total': len(plan['days']), 'sets': recent['working_sets'], 'change': load_data['change']}
+    cards = followups.for_plan(db, plan, history, facts, today, targets, kind, state)
+    result['followups'] = cards
+    if kind == 'continue':
+        if not any(w['day'] == day for w in history):
+            cards.sort(key=lambda c: c['topic'] != 'today')
+        cards.sort(key=lambda c: c['topic'] == 'goal')
+        if cards and cards[0]['topic'] != 'goal':
+            result.update(kind='followup', title=cards[0]['title'], advice=cards[0]['detail'])
+    result['outcomes'] = adaptive.outcomes(db.records('plan_change'), history)
     if action:
         proposed = periodization.project_cycle(plan, action, today)
         result.update(before=progression.preview_targets(plan), after=progression.preview_targets(proposed),
                       next_week=proposed['cycle_week'], closes=proposed['cycle_complete'])
-    result['revision'] = schedule.digest([result, include_checkin, [w['id'] for w in history],
+        if action == 'advance_week' and not proposed['cycle_complete'] and not volume_jump:
+            changes = adaptive.preview(db, plan, proposed, history, today, facts)
+            if changes:
+                result['adaptive'] = {'version': adaptive.VERSION, 'changes': changes,
+                                      'after': progression.preview_targets(adaptive.apply(proposed, changes))}
+    # A new RM or preference can change the basis even when the displayed targets coincide.
+    basis = None
+    if 'adaptive' in result:
+        basis = [db.records('rm'), db.read('progression_settings', 'current'), facts.get('load_increment_kg')]
+    result['revision'] = schedule.digest([result, basis, include_checkin, [w['id'] for w in history],
                                           [g['revision'] for g in targets], periodization.POLICY_VERSION])
     result['muted'] = (db.read('guidance_preference', 'today') or {}).get('revision') == result['revision']
+    if personalize and not include_checkin:
+        result['personal'] = personal.overview(db, result, history, today)
     return result
 
 
@@ -144,9 +172,22 @@ class Snooze(BaseModel):
 
 def attach(api, connection):
     @api.get('/guidance')
-    def guidance(include_checkin: bool = False):
+    def guidance(response: Response, include_checkin: bool = False, compact: bool = False):
+        response.headers['Cache-Control'] = 'no-store'
         with connection() as db:
-            return review(db, include_checkin)
+            if compact:
+                # A banner never opts into health feedback or carries a write token.
+                result = review(db)
+                if not result or result['muted']:
+                    return {}
+                return {key: result[key] for key in ('kind', 'title', 'day', 'completed', 'total', 'sets')}
+            return review(db, include_checkin, personalize=True)
+
+    @api.post('/guidance/personal')
+    def personalize(body: personal.Choice):
+        with connection() as db:
+            db.lock_user()
+            return personal.save(db, body, review(db, personalize=True))
 
     @api.post('/guidance/snooze')
     def snooze(body: Snooze):

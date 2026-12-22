@@ -6,6 +6,8 @@ import json
 
 from fastapi import HTTPException
 
+from .performance import needs_review
+
 try:
     from ... import health_data
 except ImportError:
@@ -31,8 +33,7 @@ def weekly_load(items, today, exercise_ids=None):
         bucket['sessions'] += 1
         bucket['training_days'].add(record['day'])
         bucket['poor_sessions'] += record.get('readiness') == 'poor' or record.get('completion_reason') == 'fatigue'
-        bucket['discomfort_sessions'] += any(e.get('discomfort_area') or
-            any(s.get('pain') for s in e['sets']) for e in selected)
+        bucket['discomfort_sessions'] += any(needs_review(record, e) for e in selected)
         for exercise in selected:
             for entry in exercise['sets']:
                 if entry.get('set_type', 'working') != 'working':
@@ -93,13 +94,13 @@ def prepare(db, today, plan_id, day_name, readiness, use_checkin):
                 continue
             if last_session is None or age < last_session:
                 last_session = age
-            if age < 28 and (e.get('discomfort_area') or any(s.get('pain') for s in e['sets'])):
+            if age < 28 and needs_review(item, e):
                 last_discomfort[eid] = min(last_discomfort.get(eid, age), age)
     if last_session is not None and last_session >= 14:
         reasons.append(f'距上次记录本训练日相关动作已有 {last_session} 天。先热身复核负重，不必追赶上次表现。')
     for eid, age in last_discomfort.items():
         when = f'{age} 天前' if age else '今天'
-        reasons.append(f'{selected[eid]}在{when}有不适记录，请核对当前感受。')
+        reasons.append(f'{selected[eid]}所在训练在{when}有不适记录，请核对当前感受。')
     if readiness == 'poor':
         reasons.append('本次自评疲劳或恢复不足')
     if recent['poor_sessions']:
@@ -114,7 +115,7 @@ def prepare(db, today, plan_id, day_name, readiness, use_checkin):
     discomfort = bool(recent['discomfort_sessions'] or (checkin or {}).get('discomfort_trend') == 'worse'
                        or (checkin or {}).get('discomfort_area'))
     if discomfort:
-        reasons.insert(0, '近 7 天同动作有不适记录或今日自报不适。仍有不适请暂停相关动作。')
+        reasons.insert(0, '近 7 天相关训练有不适记录或今日自报不适。仍有不适请暂停相关动作。')
     adjusted = lighter_day(day)
     rows = []
     for old, new in zip(exercises, adjusted['exercises']):

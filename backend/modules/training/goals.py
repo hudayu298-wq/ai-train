@@ -5,7 +5,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .performance import discomfort, independent, series_id
+from .performance import independent, needs_review, series_id
 
 
 class GoalKey(BaseModel):
@@ -54,7 +54,7 @@ def progress_all(goals, records, today):
             goal = targets.get(series_id(exercise))
             if not goal or not goal['start'] <= day <= goal['end']:
                 continue
-            if discomfort(exercise):
+            if needs_review(session, exercise):
                 goal['excluded'] += 1
                 continue
             sets = independent(exercise)

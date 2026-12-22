@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'coach_resources.dart';
 import 'cycle_plan_panel.dart';
 import 'training_plan_overview.dart';
 import 'ui_components.dart';
@@ -444,12 +445,55 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
     ],
   );
 
+  Future<void> suggestAlternatives() async {
+    final name = day.text.trim();
+    final source = exercise;
+    final original = (editorSource?['days'] as List? ?? [])
+        .where((d) => d['name'] == name)
+        .firstOrNull;
+    final focus = dayMetadata[name]?['focus'] ?? original?['focus'];
+    final exclude = entries
+        .where((e) => e['day'] == name)
+        .map((e) => e['exercise_id'] as String)
+        .toList();
+    final options = filters;
+    final choice = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CoachResources(
+          available: widget.exercises.keys.toSet(),
+          load: (different) => widget.post('/training/alternatives', {
+            'exercise_id': source,
+            'exclude': exclude,
+            'filters': options,
+            'focus': ?focus,
+            'different_equipment': different,
+          }),
+        ),
+      ),
+    );
+    if (!mounted || choice == null || !widget.exercises.containsKey(choice)) return;
+    setState(() {
+      movementCategory = '';
+      bodyRegion = '';
+      exercise = choice;
+      weight.clear();
+      assessment = null;
+      message = '已选入编辑区，请重新核对负重和组次，保存计划后生效。';
+    });
+  }
+
   void addEntry() {
     try {
       if (!filteredExercises.containsKey(exercise)) {
         throw Exception('请先选择可用的计划动作');
       }
       if (day.text.trim().isEmpty) throw Exception('请填写训练日名称');
+      for (var i = 0; i < entries.length; i++) {
+        if (i != editing && entries[i]['day'] == day.text.trim() && entries[i]['exercise_id'] == exercise) {
+          throw Exception('这个训练日已有该动作，请编辑已有条目');
+        }
+      }
       final w = weight.text.trim().isEmpty ? null : numeric(weight),
           s = integer(sets),
           r = integer(reps),
@@ -480,6 +524,19 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
         if (editing == null) {
           entries.add(e);
         } else {
+          final previous = entries[editing!];
+          final name = day.text.trim();
+          final oldId = previous['exercise_id'];
+          if (previous['day'] == name && oldId != exercise) {
+            groupOverrides[name] = [
+              for (final group in groupsFor(name))
+                [for (final id in group) id == oldId ? exercise : id],
+            ];
+            if (selectedPrimary == oldId) {
+              selectedPrimary = exercise;
+              dayMetadata[name] = {...?dayMetadata[name], 'primary_exercise_id': exercise};
+            }
+          }
           entries[editing!] = e;
         }
         editing = null;
@@ -565,7 +622,7 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,
       title: Text(filters.isEmpty ? '本次生成限制' : '已设置本次生成限制'),
-      subtitle: const Text('只影响下一次生成，不改画像和已有计划。按目录标签筛选，请核对动作实际涉及的部位。'),
+      subtitle: const Text('用于生成计划和查找替代动作，不会修改画像。请核对器械和实际训练部位。'),
       children: [
         DropdownButtonFormField<String>(
           initialValue: difficultyLimit,
@@ -708,6 +765,12 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
       Text(
         '${movementFor(exercise)} · 训练部位：${regionsFor(exercise).join('、')}\n${widget.exerciseDetails[exercise]?['weight_basis'] ?? ''}',
       ),
+    if (filteredExercises.containsKey(exercise) && widget.futureWeek?['phase'] != 'deload')
+      OutlinedButton.icon(
+        onPressed: busy ? null : suggestAlternatives,
+        icon: const Icon(Icons.swap_horiz),
+        label: const Text('查找替代动作'),
+      ),
     field('计划重量 / kg', weight),
     field('组数', sets),
     field('每组次数', reps),
@@ -739,14 +802,14 @@ class _UserPlanEditorState extends State<UserPlanEditor> {
                       final e = entries[i];
                       editing = i;
                       day.text = e['day'];
-                      final original =
-                          dayMetadata[e['day']] ??
-                          Map<String, dynamic>.from(
-                            (editorSource?['days'] as List? ?? [])
-                                    .where((d) => d['name'] == e['day'])
-                                    .firstOrNull ??
-                                {},
-                          );
+                      final original = {
+                        ...Map<String, dynamic>.from(
+                          (editorSource?['days'] as List? ?? [])
+                              .where((d) => d['name'] == e['day'])
+                              .firstOrNull ?? {},
+                        ),
+                        ...?dayMetadata[e['day']],
+                      };
                       dayGoal.text = '${original['session_goal'] ?? ''}';
                       selectedFocus = original['focus'] ?? 'full_body';
                       selectedMethod =

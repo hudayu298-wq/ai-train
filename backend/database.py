@@ -286,13 +286,16 @@ class Store:
         self.conn.execute(statement)
 
     def catalog_seed(self,kind,entries):
-        # Fixed batches stay below conservative SQLite bind-parameter limits.
         # Existing edits and archived entries win over the immutable seed.
+        statement = dialect_insert(self.conn, catalog).on_conflict_do_nothing(index_elements=['kind', 'id'])
         for offset in range(0,len(entries),100):
             values=[dict(kind=kind,id=p['id'],name=p['name'],category=p['category'],
                 active=True,sort_order=offset+i,payload=p) for i,p in enumerate(entries[offset:offset+100])]
-            statement=dialect_insert(self.conn,catalog).values(values)
-            self.conn.execute(statement.on_conflict_do_nothing(index_elements=['kind','id']))
+            if self.conn.dialect.name == 'sqlite':
+                # Reuse one parameterized insert instead of compiling 700 binds per batch.
+                self.conn.execute(statement, values)
+            else:
+                self.conn.execute(statement.values(values))
 
     def catalog_update(self, kind, key, **values):
         return self.conn.execute(update(catalog).where(catalog.c.kind == kind,

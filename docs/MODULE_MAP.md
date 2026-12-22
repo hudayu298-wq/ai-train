@@ -4,11 +4,18 @@
 
 | 任务 | 当前代码入口 | 必要阅读与测试 |
 |---|---|---|
+| 客户端版本与发布 | `scripts/build_private_apk.py`、`scripts/release_private_web.py`、`scripts/send_private_web.py` | [客户端发布](CLIENT_RELEASE.md)、ANDROID_SIGNING、`tests/test_client_release.py` |
 | 系统联调与隔离验收 | `backend/tests/acceptance/`、`scripts/check_cloud_web.py`、`scripts/run_postgres_acceptance.py` | [Cloud](CODEX_CLOUD.md)、[PG 验收](POSTGRES_ACCEPTANCE.md)、`tests/test_cloud_web.py`、`tests/test_postgres_tools.py` |
 | 手机/Codex Cloud环境 | `scripts/cloud_workspace.py` | CODEX_CLOUD；`tests/test_cloud_workspace.py`；真实密钥和生产库不进入环境快照 |
 | 饮食、营养目标、校准 | `backend/modules/nutrition/` | 模块AGENTS；PRD的FOOD需求；`backend/tests/nutrition/`；涉及撤权再读PRIVACY_LIFECYCLE |
 | 启动、应用装配 | `backend/app.py` → `bootstrap.py`；`runtime.py` | DEVELOPMENT_HANDOFF；`backend/test_module_boundaries.py`；`tests/test_deployment.py` |
 | 计划生成/编辑/启用 | `backend/legacy_api.py`、`plan_generation.py`、`training_program.py`、`periodization.py` | STRENGTH_PROFILE、TRAINING_PROGRAMS、EXECUTABLE_CYCLES；`test_plan_generation.py`、`test_training_program.py`、`test_periodization.py` |
+| 近 12 周动作复盘、私教追问与知识卡 | `backend/services/training_dialogue.py`、`backend/modules/training/decisions.py`、`backend/memory.py`、`backend/services/knowledge_store.py`、`mobile/lib/training_decisions.dart` | [训练执行](TRAINING_EXECUTION.md)、`backend/tests/training/test_decisions.py`、`mobile/test/training_decisions_test.dart` |
+| 训练替代动作、训练日饮食与私教评测 | `backend/modules/training/coach_support.py`、`backend/services/evaluation.py`、`mobile/lib/coach_resources.dart`、`mobile/lib/user_plan_editor.dart` | [训练执行](TRAINING_EXECUTION.md)、[营养规则](NUTRITION_RULES.md)、`backend/tests/training/test_coach_support.py`、`mobile/test/coach_resources_test.dart` |
+| 自适应下周目标与调整效果 | `backend/modules/training/adaptive.py`、`backend/periodization.py`、`mobile/lib/adaptive_week.dart` | [可执行周期](EXECUTABLE_CYCLES.md)、`backend/tests/training/test_adaptive.py`、`mobile/test/adaptive_week_test.dart` |
+| 建议采纳反馈、表达偏好、28 天训练对照与进阶门槛 | `backend/modules/training/personal.py`、`mobile/lib/personal_guidance.dart`、`mobile/lib/coach_guidance.dart` | [训练执行](TRAINING_EXECUTION.md)、`backend/tests/training/test_personal.py`、`mobile/test/personal_guidance_test.dart` |
+| 私教首页摘要、对话重试与训练日图表 | `backend/modules/training/guidance.py`、`mobile/lib/coach_chat.dart`、`mobile/lib/coach_guidance.dart`、`mobile/lib/training_day_chart.dart`、`mobile/lib/training_reports.dart` | [训练执行](TRAINING_EXECUTION.md)、`backend/tests/training/test_guidance.py`、`mobile/test/coach_experience_test.dart`、`mobile/test/coach_chat_test.dart` |
+| 今日安排、练后回访、间隔异常、定期复盘与目标跟进 | `backend/modules/training/followups.py`、`mobile/lib/coach_guidance.dart`、`mobile/lib/training_reports.dart` | [训练执行](TRAINING_EXECUTION.md)、`backend/tests/training/test_followups.py`、`mobile/test/followups_test.dart` |
 | 私教主动提醒、恢复核对和周期调整预览 | `backend/modules/training/guidance.py`、`backend/periodization.py`、`mobile/lib/coach_guidance.dart`、`mobile/lib/coach_chat.dart` | [训练执行](TRAINING_EXECUTION.md)、`backend/tests/training/test_guidance.py`、`mobile/test/coach_guidance_test.dart` |
 | 训练日历、执行率、调期和提醒导入 | `backend/modules/training/schedule.py`、`backend/periodization.py`、`mobile/lib/training_calendar.dart`、`mobile/lib/reminders/reminder_page.dart` | [训练执行](TRAINING_EXECUTION.md)、`backend/tests/training/test_calendar.py`、`mobile/test/training_calendar_test.dart`、`mobile/test/workout_log_test.dart`、`mobile/test/reminders_test.dart` |
 | 开练自查、近期负荷与单次减量 | `backend/modules/training/load.py`、`backend/workouts.py`、`mobile/lib/training_load.dart`、`mobile/lib/workout_log.dart` | [训练执行](TRAINING_EXECUTION.md)、[身体状态评估](RECOVERY_ASSESSMENT.md)、`backend/tests/training/test_session_load.py`、`mobile/test/training_load_test.dart`、`mobile/test/workout_log_test.dart` |

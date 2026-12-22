@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import Query
 
-from .performance import discomfort, independent
+from .performance import best, discomfort, independent, setup
 
 
 def boundary(today, period, back):
@@ -50,6 +50,45 @@ def totals(entries):
                 'sets', 'reps', 'assisted', 'high_effort', 'pain', 'fatigue', 'time_limit', 'planned', 'recorded')}}
 
 
+def movement_comparisons(rows, current, previous):
+    """Latest comparable top sets in equal-length portions of both periods."""
+    def window(sample):
+        return sorted((w for w in rows if sample['from'] <= w['day'] <= sample['through']),
+                      key=lambda w: (w['day'], w.get('created_at', '')), reverse=True)
+
+    baseline = {}
+    for w in window(previous):
+        for e in w['exercises']:
+            groups = independent(e)
+            for reps in {s['reps'] for s in groups}:
+                key = (setup(e), reps)
+                if key not in baseline:
+                    baseline[key] = (w, e, best(s for s in groups if s['reps'] == reps))
+    seen = set()
+    result = []
+    for w in window(current):
+        for e in w['exercises']:
+            eid = e['exercise_id']
+            if eid in seen:
+                continue
+            seen.add(eid)
+            top = best(independent(e))
+            if not top:
+                continue
+            match = baseline.get((setup(e), top['reps']))
+            if not match:
+                continue
+            old, movement, before = match
+            caution = any(discomfort(m) or r.get('completion_reason') == 'discomfort'
+                          for r, m in ((w, e), (old, movement)))
+            result.append({'name': e.get('name', eid), 'exercise_id': eid, 'reps': top['reps'],
+                           'day': w['day'], 'previous_day': old['day'], 'equipment_id': setup(e)[1],
+                           'weight_kg': top['weight_kg'], 'previous_kg': before['weight_kg'],
+                           'delta_kg': round(top['weight_kg'] - before['weight_kg'], 3),
+                           'rpe': top['rpe'], 'previous_rpe': before['rpe'], 'pain': caution})
+    return sorted(result, key=lambda item: not item['pain'])[:5]
+
+
 def report(records, today, period, back):
     start = boundary(today, period, back)
     end = min(today, boundary(today, period, back - 1) - timedelta(days=1))
@@ -73,6 +112,7 @@ def report(records, today, period, back):
     dates = {w['day'] for w in rows}
     return {'from': start.isoformat(), 'through': end.isoformat(), 'stats': stats,
             'advice': guidance(stats) if current else '这段时间没有已确认记录。可以核对离线同步或补录情况。',
+            'movements': movement_comparisons(rows, a, b),
             'comparison': {'current': a, 'previous': b, 'delta': delta},
             'days': [{'day': d, **totals([e for e in current if e['day'] == d])}
                      for d in sorted({e['day'] for e in current}, reverse=True)],

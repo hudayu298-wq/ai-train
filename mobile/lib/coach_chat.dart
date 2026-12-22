@@ -57,6 +57,10 @@ class _CoachChatState extends State<CoachChat> {
   final List<Map<String, dynamic>> turns = [];
   bool loading = true, sending = false;
   bool? configured;
+  bool statusFailed = false, profileFailed = false;
+  int profileSequence = 0;
+  int statusSequence = 0;
+  bool unreadReply = false;
   String? error, retryId, retryMessage;
   Timer? petReaction;
   PetMood petMood = PetMood.idle;
@@ -69,6 +73,11 @@ class _CoachChatState extends State<CoachChat> {
   @override
   void initState() {
     super.initState();
+    scroll.addListener(() {
+      if (unreadReply && scroll.hasClients && scroll.position.extentAfter < 48) {
+        unreadReply = false;
+      }
+    });
     lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         if (state == AppLifecycleState.resumed && suspended) {
@@ -86,6 +95,7 @@ class _CoachChatState extends State<CoachChat> {
           petReaction?.cancel();
           setState(() {
             contentEpoch++;
+            profileFailed = false;
             turns.clear();
             error = petMessage = null;
             petMood = PetMood.idle;
@@ -103,6 +113,7 @@ class _CoachChatState extends State<CoachChat> {
     if (oldWidget.refreshToken != widget.refreshToken) {
       contentEpoch++;
       turns.clear();
+      profileFailed = false;
       retryId = retryMessage = error = petMessage = null;
       petReaction?.cancel();
       petMood = PetMood.idle;
@@ -152,6 +163,24 @@ class _CoachChatState extends State<CoachChat> {
     });
   }
 
+  Future<void> checkStatus() async {
+    final epoch = contentEpoch, sequence = ++statusSequence;
+    if (statusFailed || configured != null) {
+      setState(() {
+        statusFailed = false;
+        configured = null;
+      });
+    }
+    try {
+      final result = await widget.request('/coach/status', 'GET', null);
+      if (!mounted || epoch != contentEpoch || sequence != statusSequence) return;
+      setState(() => configured = result['configured'] == true);
+    } catch (_) {
+      if (!mounted || epoch != contentEpoch || sequence != statusSequence) return;
+      setState(() => statusFailed = true);
+    }
+  }
+
   Future<void> load() async {
     if (suspended || !mounted) return;
     final epoch = contentEpoch, sequence = ++loadSequence;
@@ -160,20 +189,18 @@ class _CoachChatState extends State<CoachChat> {
       error = null;
     });
     try {
-      final results = await Future.wait([
-        widget.request('/coach/messages', 'GET', null),
-        widget.request('/coach/status', 'GET', null),
-      ]);
+      unawaited(checkStatus());
+      final history = await widget.request('/coach/messages', 'GET', null);
       if (!mounted || epoch != contentEpoch || sequence != loadSequence) return;
       setState(() {
         turns
           ..clear()
           ..addAll(
-            (results[0]['turns'] as List).map(
+            (history['turns'] as List).map(
               (v) => Map<String, dynamic>.from(v),
             ),
           );
-        configured = results[1]['configured'] == true;
+        unreadReply = false;
         if (retryId != null &&
             turns.any((turn) => turn['request_id'] == retryId)) {
           if (composer.text.trim() == retryMessage) composer.clear();
@@ -201,6 +228,17 @@ class _CoachChatState extends State<CoachChat> {
     }
   }
 
+  Future<void> refreshProfile() async {
+    final epoch = contentEpoch, sequence = ++profileSequence;
+    if (profileFailed) setState(() => profileFailed = false);
+    try {
+      await widget.onProfileChanged();
+    } catch (_) {
+      if (!mounted || epoch != contentEpoch || sequence != profileSequence) return;
+      setState(() => profileFailed = true);
+    }
+  }
+
   Future<void> handleGuidance(GuidanceResult result) async {
     if (result.area != null) {
       widget.openArea?.call(result.area!);
@@ -220,11 +258,7 @@ class _CoachChatState extends State<CoachChat> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(result.summary!)),
       );
-      try {
-        await widget.onProfileChanged();
-      } catch (_) {
-        if (mounted) setState(() => error = '操作已生效，资料刷新失败，请重新加载。');
-      }
+      await refreshProfile();
     }
   }
 
@@ -264,6 +298,8 @@ class _CoachChatState extends State<CoachChat> {
         composer.clear();
         retryId = null;
         retryMessage = null;
+        statusSequence++;
+        statusFailed = false;
         configured = true;
       });
       // Leave the reader in place if they scrolled up while waiting.
@@ -272,10 +308,12 @@ class _CoachChatState extends State<CoachChat> {
           scroll.position.isScrollingNotifier.value &&
               scroll.position.userScrollDirection == ScrollDirection.idle) {
         scrollToLatest(instant: instant);
+      } else {
+        unreadReply = true;
       }
       react(PetMood.cheering, personaFor(widget.coachId).replyLine);
-      if ((result['profile_changes'] as List).isNotEmpty) {
-        await widget.onProfileChanged();
+      if ((result['profile_changes'] as List?)?.isNotEmpty ?? false) {
+        await refreshProfile();
       }
     } catch (e) {
       if (mounted && epoch == contentEpoch) {
@@ -397,8 +435,8 @@ class _CoachChatState extends State<CoachChat> {
         'approved': approved,
       });
       if (!mounted || epoch != contentEpoch) return;
-      await widget.onProfileChanged();
-      await load();
+      await refreshProfile();
+      if (mounted && epoch == contentEpoch) await load();
     } catch (e) {
       if (mounted && epoch == contentEpoch) {
         setState(() => error = '$e');
@@ -774,6 +812,12 @@ class _CoachChatState extends State<CoachChat> {
             children: [
               if (turns.isEmpty && !loading && !sending) welcome(),
               if (configured == false) connectionNotice(),
+              if (statusFailed)
+                TextButton.icon(
+                  onPressed: checkStatus,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('私教连接状态暂不可用，重新检查'),
+                ),
               for (final turn in turns) ...[
                 bubble(turn['user_message'], user: true),
                 bubble(
@@ -884,12 +928,20 @@ class _CoachChatState extends State<CoachChat> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      if (widget.guidanceToken != null && !suspended && !sending &&
-          MediaQuery.viewInsetsOf(context).bottom == 0)
-        GuidancePrompt(
-          key: ValueKey(widget.guidanceToken),
-          request: widget.request,
-          onResult: handleGuidance,
+      if (widget.guidanceToken != null && !suspended && !sending)
+        // Scaffold may consume keyboard insets before they reach its body.
+        MediaQuery.fromView(
+          view: View.of(context),
+          child: Builder(
+            builder: (context) => Offstage(
+              offstage: MediaQuery.viewInsetsOf(context).bottom > 0,
+              child: GuidancePrompt(
+                key: ValueKey((widget.guidanceToken, widget.refreshToken)),
+                request: widget.request,
+                onResult: handleGuidance,
+              ),
+            ),
+          ),
         ),
       Expanded(
         child: LayoutBuilder(
@@ -915,6 +967,31 @@ class _CoachChatState extends State<CoachChat> {
                         widget.onChooseCoach != null && !dock && !sideRoom,
                   ),
                 ),
+                if (turns.isNotEmpty)
+                  Positioned(
+                    bottom: dock ? 62 : 12,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: AnimatedBuilder(
+                        animation: scroll,
+                        builder: (context, _) {
+                          if (!scroll.hasClients || !scroll.position.hasContentDimensions ||
+                              scroll.position.extentAfter < (unreadReply ? 48 : 240)) {
+                            return const SizedBox.shrink();
+                          }
+                          return FilledButton.tonalIcon(
+                            onPressed: () {
+                              setState(() => unreadReply = false);
+                              scrollToLatest();
+                            },
+                            icon: const Icon(Icons.arrow_downward, size: 18),
+                            label: Text(unreadReply ? '查看新回复' : '回到最新'),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                 if (widget.onChooseCoach != null)
                   Positioned.fill(
                     right: 8,
@@ -936,6 +1013,12 @@ class _CoachChatState extends State<CoachChat> {
         ),
       ),
       if (loading) const LinearProgressIndicator(),
+      if (profileFailed && !loading && !sending)
+        TextButton.icon(
+          onPressed: refreshProfile,
+          icon: const Icon(Icons.refresh, size: 18),
+          label: const Text('资料刷新失败，仅重试刷新'),
+        ),
       if (error != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),

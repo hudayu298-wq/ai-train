@@ -21,6 +21,16 @@ Map<String, dynamic> token({String access = 'access', int expires = 900}) => {
 };
 
 void main() {
+  test('Web uses the serving origin, independent of the app route', () {
+    final page = Uri.parse('https://private.example.test:8443/app/#/profile');
+    expect(resolveApiBase('', page), 'https://private.example.test:8443');
+    expect(resolveApiBase('', null), 'http://127.0.0.1:8000');
+    expect(
+      resolveApiBase('https://api.example.test/', page),
+      'https://api.example.test',
+    );
+  });
+
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   test(

@@ -22,6 +22,11 @@ def discomfort(exercise):
     return bool(exercise.get('discomfort_area') or exercise.get('has_discomfort')) or any(s.get('pain') for s in exercise['sets'])
 
 
+def needs_review(workout, exercise):
+    # Session-level stops prevent progression without attributing the cause to a movement.
+    return workout.get('completion_reason') == 'discomfort' or discomfort(exercise)
+
+
 def observation(day, exercise, readiness=None, cycle=None):
     sets = independent(exercise)
     return {'day': day, 'cycle': cycle, 'sets': sets, 'pain': discomfort(exercise),

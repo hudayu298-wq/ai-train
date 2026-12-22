@@ -48,12 +48,13 @@ def original(day, start):
     return (start + timedelta(days=(weekday - start.isoweekday()) % 7)).isoformat()
 
 
-def build(plan, history, facts, today, saved):
+def build(plan, history, facts, today, saved, *, state=None):
     current = today.isoformat()
     start = date.fromisoformat(plan['week_started_on'])
     last = (today + timedelta(days=28)).isoformat()
     last = min(last, plan.get('effective_until') or last)
-    state = periodization.status(plan, history, today=today, facts=facts)
+    if state is None:
+        state = periodization.status(plan, history, today=today, facts=facts)
     related = periodization.current_week_records(plan, history)
     booked = {w['day'] for w in history if w['day'] >= (today - timedelta(days=1)).isoformat()}
     review = state['deload_suggested'] or any(

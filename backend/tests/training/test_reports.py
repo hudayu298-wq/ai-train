@@ -82,3 +82,19 @@ def test_session_stop_reason_has_priority_over_normal_sets():
     assert summary['has_pain'] and '不适' in summary['session_review']['advice']
     limited = module.workouts.summarize({**data, 'completion_reason': 'time'}, [])
     assert '时间' in limited['session_review']['advice']
+
+
+def test_period_comparison_uses_only_same_setup_reps_and_past_dates():
+    old, latest, future = [row(d) for d in ('2026-01-05', '2026-01-12', '2026-01-13')]
+    old['exercises'][0]['sets'][0].update(weight_kg=35, pain=True)
+    records = [old, future, latest]
+    def compare():
+        return report(records, date(2026, 1, 12), 'week', 0)['movements']
+    match, = compare()
+    assert match['pain'] and match['delta_kg'] == 5 and match['reps'] == 6
+    assert match['day'] == latest['day']
+    old['exercises'][0]['equipment_id'] = 'different'
+    assert compare() == []
+    old['exercises'][0]['equipment_id'] = ''
+    old['exercises'][0]['sets'][0]['reps'] = 5
+    assert compare() == []

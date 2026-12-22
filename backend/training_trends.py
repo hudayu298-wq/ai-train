@@ -25,8 +25,9 @@ def exercise_series(items, start, end):
                 'series_id': performance.series_id(exercise),
             })
             cycle = (workout.get('plan_snapshot') or {}).get('cycle_id') or workout.get('plan_id')
-            series['_observations'].append(performance.observation(
-                workout['day'], exercise, workout.get('readiness'), cycle))
+            sample = performance.observation(workout['day'], exercise, workout.get('readiness'), cycle)
+            sample['pain'] = performance.needs_review(workout, exercise)
+            series['_observations'].append(sample)
             sets = exercise['sets']
             working = [s for s in sets if s.get('set_type', 'working') == 'working']
             actual = [s for s in working if not s.get('assisted')]
@@ -38,7 +39,7 @@ def exercise_series(items, start, end):
                 'top_weight': best['weight_kg'] if best else None,
                 'top_reps': best['reps'] if best else None,
                 'max_rpe': max((s['rpe'] for s in actual), default=None),
-                'discomfort': bool(exercise.get('discomfort_area')) or any(s.get('pain') for s in sets),
+                'discomfort': sample['pain'],
             })
     for group in groups.values():
         observed = sorted(group.pop('_observations'), key=lambda r: r['day'], reverse=True)

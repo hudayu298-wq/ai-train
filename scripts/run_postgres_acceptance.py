@@ -76,8 +76,8 @@ def run(test_scope='all', bin_dir=None):
     redactions=[*passwords.values(),environment['AUTH_SECRET']]
     report={'run_id':identifier,'version':version,'test_scope':test_scope,'port':port,'listen':'127.0.0.1',
         'scope':'synthetic disposable local cluster; no production URL accepted','checks':{},'started_at':datetime.now(timezone.utc).isoformat()}
-    source_paths=sorted((ROOT/'backend').rglob('*.py'))+[Path(__file__).resolve(),ROOT/'scripts/backup_data.py']
     def source_hash():
+        source_paths=sorted((ROOT/'backend').rglob('*.py'))+[Path(__file__).resolve(),ROOT/'scripts/backup_data.py']
         return hashlib.sha256(json.dumps({str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest()
             for p in source_paths},sort_keys=True).encode()).hexdigest()
     report['source_sha256']=source_hash()
@@ -241,12 +241,15 @@ def run(test_scope='all', bin_dir=None):
         utility_db='lianban_audit_utility_'+identifier
         restore(utility_db,utility_dump,'utility-restore');assert snapshot(utility_db)==final
         report['checks']['application_backup_utility_database_and_media_restore']=True
+        stage='legacy-restore-upgrade'
         rollback='lianban_audit_rollback_'+identifier
         restore(rollback,legacy_backup,'legacy-restore');assert snapshot(rollback)==legacy
         migrate(rollback,'head','legacy-restored-upgrade')
         report['checks']['verified_v1_backup_can_restore_and_upgrade_again']=True
         report['databases']=[database,restored,rollback,utility_db]
-        assert source_hash()==report['source_sha256'],'Sources changed during acceptance'
+        stage='source-integrity'
+        report['final_source_sha256'] = source_hash()
+        assert report['final_source_sha256']==report['source_sha256'],'Sources changed during acceptance'
         report['passed']=True
     except Exception as exc:
         report.update(passed=False,failed_stage=stage,error_type=type(exc).__name__)

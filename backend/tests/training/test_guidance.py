@@ -142,3 +142,38 @@ def test_last_week_closes_only_after_confirmation(active):
     assert not client.get('/api/plans').json()[0]['cycle_complete']
     assert confirm(view).status_code == 200
     assert read()['kind'] == 'complete'
+
+
+def test_load_jump_prompts_review_without_adjustment(active):
+    today = module.nutrition_today()
+    for index, age in enumerate((8, 2, 1)):
+        _plan_workout(active, f'load-jump-{index}', complete=False, day=today - timedelta(days=age))
+    view = read()
+    assert '从 4 组升至 8 组' in str(view['reasons'])
+    assert view['kind'] == 'check' and view['action'] is None
+
+
+def test_compact_guidance_no_private_details_or_duplicate_evaluation(active, monkeypatch):
+    from modules.training import guidance
+    url = PATH + '?compact=true&include_checkin=true'
+    with module.connection() as db:
+        db.write('wellness_checkin', module.workouts.today().isoformat(), {'fatigue': 9})
+        db.write('health_settings', 'settings', {'storage_enabled': True})
+    full = read()
+    assert read(True)['checkin_used']
+    calls = []
+    status = guidance.periodization.status
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return status(*args, **kwargs)
+    monkeypatch.setattr(guidance.periodization, 'status', counted)
+    monkeypatch.setattr(guidance.personal, 'overview', lambda *a: pytest.fail('unexpected personal calculation'))
+    response = client.get(url)
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.json() == {key: full[key] for key in ('kind', 'title', 'day', 'completed', 'total', 'sets')}
+    assert len(calls) == 1
+    assert len(response.content) < len(client.get(PATH + '?include_checkin=true').content)
+    assert client.post(PATH + '/snooze', json={'revision': full['revision']}).status_code == 200
+    assert client.get(url).json() == {}
+    _plan_workout(active, 'compact-pain', pain=True)
+    assert client.get(url).json()['kind'] == 'pause'

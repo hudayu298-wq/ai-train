@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
-from . import retrieval_inference as neural, decision_gateway
+from . import retrieval_inference as neural, decision_gateway, training_dialogue
 
 VERSION = 'domain-funnel-1'
 DOMAINS = ('health', 'plan', 'nutrition', 'training', 'knowledge', 'profile', 'general')
@@ -36,7 +36,7 @@ RULES = {
     'health': r'健康|睡眠|睡了|失眠|心率|体脂|血压|血糖|手表|h[rR][vV]|恢复|伤病|受伤|膝触墙|活动度|康复|疼|痛|不适|难受|过敏',
     'plan': r'计划|安排.{0,8}(训练|练)|(?:编排|安排).{0,8}(?:课程|日程)|分化|减量周|周期|训练法|训练日|每周.{0,6}(练|训练)|二分|三分|四分|五分',
     'nutrition': r'饮食|营养|吃|喝|餐|饭|食物|食品|米饭|鸡蛋|蛋白|碳水|脂肪|热量|卡路里|千卡|kcal|克重|食谱|补剂',
-    'training': r'训练|卧推|深蹲|硬拉|划船|引体|哑铃|杠铃|器械|动作|负重|加重|组数|次数|复盘|(?<![a-z])(?:rpe|rir|rm|kg)(?![a-z])|公斤|健身',
+    'training': r'训练|练前|练后|运动前|运动后|卧推|深蹲|硬拉|划船|引体|哑铃|杠铃|器械|动作|负重|加重|组数|次数|复盘|(?<![a-z])(?:rpe|rir|rm|kg)(?![a-z])|公斤|健身',
     'knowledge': r'知识|解剖|肌肉|股四头|股二头|比目鱼|股直肌|起止点|起点|止点|关节|原理|研究|论文|文献|证据|教材|指南',
     'profile': r'画像|个人资料|我的资料|身高|体重|年龄|我.{0,5}岁|训练经验|训练偏好|性别|训练目标|每周.{0,5}哪几天',
 }
@@ -78,6 +78,7 @@ _SEMANTIC_LOCK = Lock()
 def fingerprint():
     config=decision_gateway.settings()
     value={'source':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        'dialogue':hashlib.sha256(Path(training_dialogue.__file__).read_bytes()).hexdigest(),
         'decision_adapter':hashlib.sha256(Path(decision_gateway.__file__).read_bytes()).hexdigest(),
         'embedding':neural.model_hash(),'mode':os.environ.get('AGENT_ROUTING_MODE','hybrid'),
         'decision_provider':config['provider'],'decision_model':config['model'] if config['configured'] else None}
@@ -110,6 +111,10 @@ def rules(message, history=()):
         return _decision(['general'],scope='full',risk=risk,reason='comprehensive_request')
     domains={name for name,pattern in RULES.items() if re.search(pattern,clean,re.I)}
     if 'plan' in domains and not re.search(r'记录|复盘|完成|动作|卧推|深蹲|硬拉|怎么做',text):domains.discard('training')
+    if history and training_dialogue.continuation(text):
+        prior = history[-1].get('routing') or rules(history[-1].get('user_message', ''))
+        if 'training' in prior['domains']:
+            return _decision(['training'], method='followup', risk=risk, reason='training_continuation')
     if domains:
         return _decision(domains,risk=risk)
     if history and len(text)<=80 and re.search(r'^(那|这个|那个|这样|继续|还有|再|刚才|上面)|怎么样|可以吗|行吗|多少呢',text):

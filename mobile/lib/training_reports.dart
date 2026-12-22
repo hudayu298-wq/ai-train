@@ -1,18 +1,29 @@
 import 'package:flutter/material.dart';
 
 import 'profile_setup.dart';
+import 'training_day_chart.dart';
 import 'ui_components.dart';
 
 class TrainingReports extends StatefulWidget {
-  const TrainingReports({super.key, required this.request});
+  const TrainingReports({
+    super.key,
+    required this.request,
+    this.initialPeriod = 'week',
+    this.previous = false,
+  });
+  final String initialPeriod;
+  final bool previous;
   final FitnessRequest request;
   @override
   State<TrainingReports> createState() => _TrainingReportsState();
 }
 
-class _TrainingReportsState extends State<TrainingReports> {
-  String period = 'week';
-  int back = 0;
+class _TrainingReportsState extends State<TrainingReports>
+    with WidgetsBindingObserver {
+  int sequence = 0;
+  bool hidden = false;
+  late String period = widget.initialPeriod;
+  late int back = widget.previous ? 1 : 0;
   Map? report;
   bool failed = false;
   bool get loading => report == null && !failed;
@@ -20,10 +31,35 @@ class _TrainingReportsState extends State<TrainingReports> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     load();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      hidden = true;
+      sequence++;
+      setState(() {
+        report = null;
+        failed = false;
+      });
+    } else if (hidden && state == AppLifecycleState.resumed) {
+      hidden = false;
+      load();
+    }
+  }
+
   Future<void> load() async {
+    if (hidden) return;
+    final token = ++sequence;
     setState(() {
       failed = false;
       report = null;
@@ -34,11 +70,11 @@ class _TrainingReportsState extends State<TrainingReports> {
         'GET',
         null,
       ) as Map;
-      if (mounted) {
+      if (mounted && sequence == token) {
         setState(() => report = value);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && sequence == token) {
         setState(() => failed = true);
       }
     }
@@ -138,6 +174,7 @@ class _ReportBody extends StatelessWidget {
         ],
         const SizedBox(height: 12),
         InfoStrip("${historical ? '当期回顾' : '下次训练参考'} · ${data['advice']}"),
+        if (data['days'].isNotEmpty) TrainingDayChart(data: data),
         const SizedBox(height: 18),
         const SectionHeading('同期对照', icon: Icons.compare_arrows),
         for (final sample in [c['current'], c['previous']])
@@ -154,6 +191,32 @@ class _ReportBody extends StatelessWidget {
         else
           const Text('缺少一侧记录，暂不计算变化。'),
         const Text('从各期首日取相同天数。组数与次数仅统计非辅助工作组。高用力指 RPE ≥ 9，含辅助工作组。缺少记录不代表未训练。'),
+        if ((data['movements'] as List?)?.isNotEmpty ?? false)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('同次数动作对照'),
+            children: [
+              const Text('比较两期同器械标识、同口径的独立工作组，最多展示五个动作。器械未记录时请核对。'),
+              for (final m in data['movements'])
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    "${m['name']} · ${m['reps']} 次 · ${signed(m['delta_kg'])} kg",
+                  ),
+                  subtitle: Text(
+                    [
+                      "${m['previous_day']}  ${m['previous_kg']} kg · RPE ${m['previous_rpe']}",
+                      "${m['day']}  ${m['weight_kg']} kg · RPE ${m['rpe']}",
+                      if (m['equipment_id'] != '')
+                        "器械标识 ${m['equipment_id']}"
+                      else
+                        '器械未记录',
+                      if (m['pain'] == true) '记录中有不适，先核对症状，不据此加重。',
+                    ].join('\n'),
+                  ),
+                ),
+            ],
+          ),
         if (data['days'].isNotEmpty)
           ExpansionTile(
             tilePadding: EdgeInsets.zero,

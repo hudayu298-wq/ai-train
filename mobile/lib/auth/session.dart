@@ -9,9 +9,15 @@ import 'package:http/http.dart' as http;
 
 import '../api_failure.dart';
 
-const apiBase = String.fromEnvironment(
-  'API_BASE',
-  defaultValue: 'http://127.0.0.1:8000',
+// Web is served below /app/, while API and assets live at the origin root.
+String resolveApiBase(String configured, Uri? webPage) {
+  if (configured.isNotEmpty) return configured.replaceFirst(RegExp(r'/+$'), '');
+  return webPage?.origin ?? 'http://127.0.0.1:8000';
+}
+
+final apiBase = resolveApiBase(
+  const String.fromEnvironment('API_BASE'),
+  kIsWeb ? Uri.base : null,
 );
 var authSession = AuthSession();
 

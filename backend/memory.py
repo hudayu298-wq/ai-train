@@ -12,14 +12,14 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 try:
-    from .modules.training import performance
+    from .modules.training import decisions, performance
     from . import database, workouts
-    from .services import privacy
+    from .services import privacy, training_dialogue
 except ImportError:
-    from modules.training import performance
+    from modules.training import decisions, performance
     import database
     import workouts
-    from services import privacy
+    from services import privacy, training_dialogue
 
 DOMAIN = Literal['dialogue', 'profile', 'plan', 'nutrition', 'training']
 LAYER = Literal['short', 'long']
@@ -197,6 +197,7 @@ def domain_range(query, day):
         return target, target
     if '昨天' in query:
         return day - timedelta(days=1), day - timedelta(days=1)
+    query = query.replace('十二周', '12周')
     match = re.search(r'(?:近|过去)\s*(\d{1,3}|[一二两三四五六七八九十])\s*(天|周)', query)
     if match and match[1].strip('0'):
         units = int(match[1]) if match[1].isdigit() else '〇一二三四五六七八九十'.index(match[1].replace('两', '二'))
@@ -633,6 +634,27 @@ def order_context(rows, query, exercise_id, movements, purpose, day):
     return ordered
 
 
+def training_followup(db, message, catalog):
+    if not training_dialogue.continuation(message):
+        return None
+    previous = training_dialogue.previous_exercise(
+        db.record_page('coach_turn', limit=3), catalog, database.now(), current_access(db),
+        exclusions(db), movement_terms)
+    if not previous:
+        return None
+    exercise, original = previous
+    start, end = domain_range(original, today())
+    interval = f'{start} 至 {end}' if start else '近12周'
+    return exercise, f"{interval}{exercise['name']}表现，下次训练参考"
+
+
+def training_decisions(db, day, exercise_id=None, *, owner_review=False):
+    blocked = exclusions(db)
+    hidden = hidden_workouts(blocked) | blocked.keys()
+    goals = db.records('training_goal') if owner_review else None
+    return decisions.reports(workouts.history(db), day, hidden, exercise_id, goal_rows=goals)
+
+
 def context(db, profile, labels, query, related, *, purpose='chat', day=None, allowed_domains=None):
     movements = movement_terms(query) if purpose == 'chat' else ()
     exercise_id = related[0]['id'] if len(related) == 1 and len(movements) <= 1 else None
@@ -642,6 +664,16 @@ def context(db, profile, labels, query, related, *, purpose='chat', day=None, al
     summarized_turns = set()
     rows = list(rows)
     ordered = order_context(rows, query, exercise_id, movements, purpose, day)
+    if (purpose == 'chat' and exercise_id and (allowed_domains is None or 'training' in allowed_domains)
+            and any(term in query for term in ('表现', '下次', '对比', '进阶', '加重', '趋势', '复盘'))):
+        current = day or today()
+        start = current - timedelta(days=decisions.WINDOW - 1)
+        if domain_range(query, current) == (start, current):
+            for report in training_decisions(db, current, exercise_id):
+                refs = report.pop('sources')
+                ordered.insert(0, item('decision-' + exercise_id, 'long', 'training', 'decision',
+                    '近12周同次数首末对照（非计划变更）', report,
+                    start=start.isoformat(), end=current.isoformat(), sources=refs))
     for row in distinct_memories(ordered):
         if row['domain'] == 'profile' and row['status'] == 'current':
             continue  # Already supplied in known_profile.

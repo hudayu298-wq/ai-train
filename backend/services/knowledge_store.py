@@ -133,6 +133,34 @@ def retrieve(db, query='', *, bundle=None, kind=None, exercise_id=None, limit=6,
     return result
 
 
+def requested_guide(context, query):
+    """Scope only explicit guide requests for a unique current movement."""
+    related = context.get('related_exercise_details', [])
+    if len(related) != 1 or not related[0].get('id'):
+        return None
+    exercise = related[0]
+    labels = ('动作知识卡', '动作要点', '动作技术', '动作准备', '动作指南', '动作注意事项')
+    term = ''.join(query.split())
+    if term in labels or term in {exercise['name'] + label for label in labels}:
+        return exercise['id']
+    return None
+
+
+def exercise_cards(db, exercise_ids):
+    """Exact variant matches only. Apply the same withdrawal rules as retrieval."""
+    bundle = active(db)
+    withdrawn = blocked(db)
+    cards = {}
+    for node in bundle['items']:
+        if node['kind'] != 'exercise_guide' or not eligible(node, withdrawn):
+            continue
+        eid = node['facts']['exercise_id']
+        if eid in exercise_ids and eid in node['exercise_ids']:
+            cards[eid] = {'title': node['title'], 'citation_id': citation(bundle, node)['id'],
+                          'limitations': node['limitations'], 'setup': node['facts'].get('setup', [])[:2]}
+    return cards
+
+
 def context(db, query, *, limit=4):
     result=retrieve(db,query,limit=limit)
     # Preserve sources and uncertainty; no whole-atlas injection.

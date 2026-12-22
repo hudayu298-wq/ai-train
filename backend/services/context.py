@@ -7,6 +7,8 @@ def compact(context):
     value = copy.deepcopy(context)
     nutrition = value.get('nutrition', {})
     value['nutrition'] = {k: nutrition.get(k) for k in ('day', 'totals', 'target', 'comparison', 'diary', 'interpretation')}
+    if 'training_day' in nutrition:
+        value['nutrition']['training_day'] = nutrition['training_day']
     basis=nutrition.get('target_basis',{})
     value['nutrition']['target_basis']={k:basis.get(k) for k in ('version','status','target_source','steps','warnings','calibration_id')}
     if 'current_plan' in value:
