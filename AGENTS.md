@@ -5,9 +5,10 @@
 ## 接手顺序
 
 1. 运行 `git status --short` 和 `git branch --show-current`，保留已有修改。
-2. 读 `docs/MODULE_MAP.md`，定位所属模块、必要依赖、测试和专项文档。
-3. 读目标模块的 `AGENTS.md`、相关需求与实际代码；跨模块任务再扩展范围。
-4. 启动/环境问题读 `README.md` 和 `docs/DEVELOPMENT_HANDOFF.md`；发布/进度问题读 `docs/DEV_STATUS.md`；整体架构问题读 `docs/ARCHITECTURE_AND_AI.md`。
+2. 本地和 Codex Cloud 每次接手都先执行 `git fetch origin`，核对目标分支（默认 `main`）最新提交及其文件清单。当前在目标分支且可安全快进时执行 `git merge --ff-only origin/main`（其他分支替换分支名）。分叉或有冲突时先保护双方改动，核对差异再整合。无法联网时说明实际基线，不能声称已同步。
+3. 从最新提交对应的仓库快照读取本指南、`docs/MODULE_MAP.md`、`docs/OPEN_ITEMS.md`、`docs/DEV_STATUS.md` 和 `docs/DEVELOPMENT_HANDOFF.md` 的交接入口，优先核对最新提交更新的文档，再按用户任务定位模块、依赖和测试。
+4. 读目标模块的 `AGENTS.md`、相关需求与实际代码；跨模块任务再扩展范围。
+5. 启动和环境问题再读 `README.md` 和完整交接文档，整体架构问题读 `docs/ARCHITECTURE_AND_AI.md`。
 
 普通模块修改不要求通读整份PRD、架构或历史验收。历史记录按需读 `docs/history/`，不得把历史通过当作当前通过。
 
@@ -16,9 +17,9 @@
 ## 当前工作区
 
 - 本机项目根目录：`D:\ai-train`，Windows PowerShell。Codex Cloud为Linux，使用实际仓库根目录，先读`docs/CODEX_CLOUD.md`，不要套用Windows绝对路径或尝试读取本机私有文件。
-- 2026-11-29核查基线为 `main` / `438ecf3`；当前分支和变更以每次实际检查为准。
 - 在同一目录的 Local 模式继续；新worktree不会自动带上当前未提交修改。
-- 不要重置、清理或覆盖已有变更。Git提交、推送和PR按用户本次授权执行，不从历史交付推断新的远程发布授权。
+- 不要重置、清理或覆盖已有变更。本地和 Codex Cloud 每轮有改动都要更新交接记录，按需同步待办，核对差异，仅提交本轮相关代码和文档并推送到 GitHub 目标分支。推送前再次核对远端，如有新提交先整合并复验，禁止强推。推送后核对远端提交号，交接时报告分支、提交号和同步结果。推送受阻时保留本地提交并说明原因。无改动不做空提交。
+- Git 提交和推送不包含创建 PR、发布 Release、生产部署、安装或知识激活授权。
 - 本地 APK 为 0.5.1+8。2026-12-21 华为云后端已部署 main 的 6602513，Web 与 APK 沿用原产物。上线状态以新查验的服务和发布回执为准。
 
 ## 必须保留的业务约束
